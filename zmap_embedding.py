@@ -474,16 +474,18 @@ def build_grid(plan):
                 keys.add(pca_keys[identity])
             entry["pca_key"] = pca_keys[identity]
         if plan.get("harmony"):                       # zmap_harmony: the corrected components, and the UMAP from them
-            from zmap_harmony import key_tag
+            from zmap_harmony import METHODS, key_tag, method_of
 
             # The parameters are in the names, so rounds with different settings sit side by side in one file
-            # (X_pca_harmony_theta2_lambda1, X_pca_harmony_theta4_lambda1, …); the same settings again replace.
-            tag = key_tag(plan["harmony"])
-            entry["harmony_key"] = "X_pca_harmony" + tag
+            # (X_pca_harmony_theta2_lambda1, X_pca_harmony_theta4_lambda1, X_scVI_latent30_layers2, …);
+            # the same settings again replace.
+            names_of = METHODS[method_of(plan["harmony"])]
+            tag = key_tag(plan["harmony"], entry["n_top_genes"])
+            entry["harmony_key"] = names_of["key"] + tag
             umap_tag = "".join(f"_{PARAMS[n]['tag']}{_tag_value(entry[n])}" for n in names
                                if PARAMS[n]["step"] == "umap" and entry[n] != PARAMS[n]["default"])
         if "umap" in plan["targets"] and plan.get("harmony"):
-            name = "X_umap_harmony" + tag + umap_tag
+            name = names_of["umap"] + tag + umap_tag
             keys.add(name)
             entry["umap_key"] = name
         elif "umap" in plan["targets"]:

@@ -12,5 +12,6 @@
   "router_engine": "first",
   "intent_engine": "first",
   "log": true,
-  "model_idle_seconds": 600
+  "model_idle_seconds": 600,
+  "integrate_python": "/path/on/cluster/anaconda3/envs/integrate/bin/python"
 }

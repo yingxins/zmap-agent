@@ -19,7 +19,7 @@ What it can do with an uploaded `.h5ad`:
 - **Run jobs on the cluster** (each job shows a plan and waits for confirmation before anything is sent):
   ZMAP cell-type / tissue / stage annotation and projection onto the ZMAP UMAP (zmap-tools), doublet detection
   (Scrublet, scDblFinder), recomputing PCA / UMAP (scanpy, parameter grids side by side), batch-effect removal with
-  Harmony, and batch-effect evaluation with scIB metrics (scib-metrics).
+  Harmony, Scanorama or scVI, and batch-effect evaluation with scIB metrics (scib-metrics).
 - **Explain and follow up**: "what does this metric mean?", "did the batch correction work?", "what should I do
   next?" are answered from the computed evidence; the local model's judgement must only quote numbers that appear
   in that evidence.
@@ -35,8 +35,8 @@ Original files are never modified: every result is a new file, and computed resu
   `.react_runtime/bin/llama-server`, `Qwen3-4B-Q4_K_M.gguf`, `Qwen3-Embedding-0.6B-Q8_0.gguf`.
   Without them the agent still answers everything the rules and the query layer cover.
 - Optional, for cluster jobs: an SSH host alias for the cluster in `~/.ssh/config`, SLURM, and on the cluster the
-  ZMAP registry plus Python environments with scanpy / zmap-tools, harmonypy, scib-metrics and an R with
-  scDblFinder. The cluster side (`zmap_annotate_c4.py`, `query_zmap_atlas.py`) is sent over SSH for each job; nothing
+  ZMAP registry plus Python environments with scanpy / zmap-tools / harmonypy, scanorama / scvi-tools, scib-metrics
+  and an R with scDblFinder. When an environment is missing, the agent prints the one command that creates it. The cluster side (`zmap_annotate_c4.py`, `query_zmap_atlas.py`) is sent over SSH for each job; nothing
   is deployed in advance.
 - The ZMAP reference tables (`registry/`) and the zmap-tools package are not part of this repository.
 
@@ -100,13 +100,18 @@ values run every combination (up to 9) and are shown side by side. Keys carry th
 - **Evaluate**: "evaluate the batch effect" offers scIB metrics (iLISI, kBET, PCR, graph connectivity, bio
   conservation, …). Only the embeddings already in the file are scored; the file's uncorrected `X_pca` is the
   reference for PCR comparison.
-- **Remove**: "remove the batch effect" runs Harmony (harmonypy) from the file's existing `X_pca` after you confirm
-  the batch column and theta / lambda / sigma / max_iter. Results are saved under names that carry the parameters
-  (`X_pca_harmony_theta2_lambda1`, `X_umap_harmony_theta2_lambda1`), so several rounds sit side by side and can be
-  evaluated together. The reply shows the UMAP before and after, a quick kNN batch-mixing / cell-type-purity check,
+- **Remove**: "remove the batch effect" (or "… with scVI" / "… with Scanorama") shows the method's parameters and
+  runs after you confirm:
+  - **Harmony** (harmonypy) and **Scanorama** (`scanpy.external.pp.scanorama_integrate`, exact neighbours so the
+    result does not depend on cell order) correct the file's existing `X_pca`;
+  - **scVI** (scvi-tools) trains on the raw counts of the highly variable genes on the cluster's CPUs.
+
+  Results are saved under names that carry the parameters (`X_pca_harmony_theta2_lambda1`,
+  `X_scanorama_knn20_sigma15_alpha0p1`, `X_scVI_latent30_layers2`, each with its UMAP), so several rounds and
+  methods sit side by side in one file and can be evaluated together. The reply shows the UMAP before and after, a quick kNN batch-mixing / cell-type-purity check,
   and warnings when the batch column coincides with a platform or a biological condition.
-- **Next steps**: after an evaluation, "what should I do next?" says which Harmony parameter to change for the next
-  round (or that it is over-corrected, or done).
+- **Next steps**: after an evaluation, "what should I do next?" says which parameter of the method to change for the
+  next round, or which other method to compare (or that it is over-corrected, or done).
 
 ### ZMAP annotation and projection (cluster, zmap-tools)
 
@@ -144,7 +149,7 @@ texts are in `ui_i18n.js`. (Code comments and some docstrings are in Chinese.)
 | `port` | local port (51601) |
 | `registry_dir` | ZMAP gene and cell-type tables (`registry/derived/…`) |
 | `c4_host`, `c4_dir`, `remote_python` | cluster SSH alias, job folder, Python on the cluster |
-| `zmap_tools_python`, `doublet_rscript`, `scib_python` | cluster environments for zmap-tools / scanpy / harmonypy, scDblFinder, scib-metrics |
+| `zmap_tools_python`, `doublet_rscript`, `scib_python`, `integrate_python` | cluster environments for zmap-tools / scanpy / harmonypy, scDblFinder, scib-metrics, Scanorama / scVI |
 | `annotate_partition` | SLURM partition ("" = default) |
 | `query_engine`, `router_engine`, `intent_engine` | `first` (default) or `off` for layers 1, 2–3 and 4 |
 | `log` | write questions to `logs/dialog_log.jsonl` (local only) |
@@ -175,7 +180,7 @@ development tool for a setup that has them. See `eval/README.md`.
 | `zmap_segment.py`, `zmap_questions.py`, `zmap_topics.py`, `zmap_memory.py` | follow-ups, open questions, result context |
 | `zmap_cards.py`, `zmap_intents.py`, `zmap_vector.py`, `zmap_parser.py`, `zmap_react_model.py`, `zmap_judge.py` | tool cards, vector matching, local model (llama-server), constrained parsing, grounded judgement |
 | `zmap_metadata.py`, `zmap_h5ad.py`, `zmap_availability.py`, `zmap_crosstab.py` | reading `.h5ad` files |
-| `zmap_embedding.py`, `zmap_harmony.py`, `zmap_assess.py`, `zmap_batch.py` | UMAP / PCA, Harmony, batch assessment, scIB |
+| `zmap_embedding.py`, `zmap_harmony.py`, `zmap_assess.py`, `zmap_batch.py` | UMAP / PCA, batch correction (Harmony, Scanorama, scVI), batch assessment, scIB |
 | `zmap_annotate.py`, `zmap_annotate_c4.py`, `zmap_doublets.py`, `zmap_threshold.py` | cluster jobs (local side and cluster side) |
 | `zmap_analysis.py`, `zmap_markers.py`, `zmap_pca_test.py`, `zmap_filter.py`, `zmap_gene_panels.py` | local analyses |
 | `zmap_portal.py`, `query_*.py` | ZMAP website, cluster and P32 queries |

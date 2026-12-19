@@ -696,7 +696,12 @@ class Dialog:
         job = {"grid": grid, "pca_source": spec["pca_source"], "matrix_kind": kind}
         if spec.get("harmony"):
             job["harmony"] = {k: v for k, v in spec["harmony"].items() if k != "batches"}
-        base = plan_arguments(path, file, layer, CONFIG["zmap_tools_python"], CONFIG.get("annotate_partition") or "")
+        python = CONFIG["zmap_tools_python"]
+        if spec.get("harmony"):
+            from zmap_harmony import METHODS, method_of
+
+            python = CONFIG[METHODS[method_of(spec["harmony"])]["python"]]   # Scanorama / scVI: their own environment
+        base = plan_arguments(path, file, layer, python, CONFIG.get("annotate_partition") or "")
         args = base + ["--analysis", "embedding", "--embedding", json.dumps(job, sort_keys=True)]
         data = call_annotate(["--plan"] + args, timeout=200)
         self.plan, self.plots, self.atlas_request = None, {}, None
@@ -712,14 +717,18 @@ class Dialog:
         steps = {"counts": T("每万计数归一化 + log1p"), "tpm": T("log1p(TPM/100)"), "log": T("直接用文件里的对数值")}[kind]
         keys = "、".join(dict.fromkeys(k for e in grid for k in (e.get("pca_key"), e.get("harmony_key"), e.get("umap_key")) if k))
         if spec.get("harmony"):
-            how = T("Harmony 从现有的 {0} 出发", spec["pca_source"]) if spec["pca_source"] else T("{0}，{1}", matrix, steps)
+            from zmap_harmony import describe, label_of, method_of
+
+            if method_of(spec["harmony"]) == "scvi":
+                how = T("scVI 用 {0} 的原始计数", matrix)
+            else:
+                how = T("{0} 从现有的 {1} 出发", label_of(spec["harmony"]), spec["pca_source"]) if spec["pca_source"] \
+                    else T("{0}，{1}", matrix, steps)
         else:
             how = T("UMAP 用现有的 {0}", spec["pca_source"]) if spec["pca_source"] else T("{0}，{1}", matrix, steps)
         how += T("；{0} 组参数", len(grid)) if len(grid) > 1 else ""
         if spec.get("harmony"):
-            h = spec["harmony"]
-            how += T("；Harmony：批次列 obs.{0}，theta {1:g}、lambda {2:g}、sigma {3:g}、max_iter {4}",
-                     h["batch_key"], h["theta"], h["lambda"], h["sigma"], h["max_iter"])
+            how += "；" + describe(spec["harmony"], versions=False)
         step = T("先把文件（{0:,.1f} MB）传到 C4，再", path.stat().st_size / 1024 ** 2) if not info["uploaded"] else ""
         return {"message": T("已准备好为 {0} 计算 {1}（{2:,} 个细胞；{3}）。点击「运行此计划」后会{4}在 C4 上用 scanpy 计算，结果另存为新文件，原文件不变。",
                               file["name"], keys, n_cells, how, step),
@@ -758,6 +767,8 @@ class Dialog:
             rank = {key: i for i, key in enumerate(dict.fromkeys(k for k in planned if k))}
             ordered = sorted(done["keys"], key=lambda k: ("pca" in k.casefold(), rank.get(k, len(rank)), k))   # UMAPs first, in grid order
             charts, before = [], None
+            from zmap_harmony import describe, label_of
+
             harmony_run = next((e for e in params.get("grid", []) if e.get("harmony")), None)
             batch_key = (harmony_run or {}).get("harmony", {}).get("batch_key")
             if harmony_run and harmony_run.get("umap_key") in done["keys"]:
@@ -768,7 +779,8 @@ class Dialog:
                 if before:
                     plot = embedding_plot(dataset, file, lexicon, f"画 {before.casefold()} 按 {batch_key} 着色")
                     labels[before] = {"title": T("校正前 {0}", before)}
-                    labels[harmony_run["umap_key"]] = {"title": T("Harmony 校正后 {0}", harmony_run["umap_key"])}
+                    labels[harmony_run["umap_key"]] = {"title": T("{0} 校正后 {1}", label_of(harmony_run["harmony"]),
+                                                                  harmony_run["umap_key"])}
             for key in ordered:
                 # Harmony's UMAP first coloured by the batch it corrected, the thing to look at
                 colour = f" 按 {batch_key} 着色" if batch_key and key == (harmony_run or {}).get("umap_key") else ""
@@ -780,7 +792,8 @@ class Dialog:
                 options.append({"label": T("校正前 {0}", before), "chart": plot["chart"]})
                 umaps = [(before, plot["chart"])] + umaps
                 options.insert(0, {"label": T("校正前后对比"), "chart": embedding_grid(
-                    umaps, labels, file["name"], T("{0}：Harmony 校正前后的 UMAP（按 {1} 着色）", file["name"], batch_key))})
+                    umaps, labels, file["name"], T("{0}：{1} 校正前后的 UMAP（按 {2} 着色）", file["name"],
+                                                   label_of(harmony_run["harmony"]), batch_key))})
             elif len(umaps) > 1:
                 options.insert(0, {"label": T("并排对比"), "chart": embedding_grid(umaps, labels, file["name"])})
         with h5py.File(info["path"], "r") as original:
@@ -796,9 +809,7 @@ class Dialog:
             from zmap_topics import harmony as harmony_topic, summary_block
 
             h = harmony_run["harmony"]
-            message += "\n" + T("Harmony：批次列 obs.{0}，theta {1:g}、lambda {2:g}、sigma {3:g}、max_iter {4}（harmonypy {5}）。",
-                                 h.get("batch_key"), h.get("theta", 2), h.get("lambda", 1), h.get("sigma", 0.1),
-                                 h.get("max_iter", 10), h.get("harmonypy", "?"))
+            message += "\n" + describe(h) + T("。")
             topic = harmony_topic(harmony_run, done["name"], done["keys"], self.turn_no)
             try:                                 # how well the batches mix now, and whether the types stay apart
                 from zmap_harmony import assessment

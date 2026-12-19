@@ -1,6 +1,7 @@
 """「去除批次效应」 with Harmony (zmap_harmony) and the C4 job's Harmony step (zmap_annotate_c4.compute_embedding)."""
 
 import importlib.util
+import json
 import shutil
 import tempfile
 import unittest
@@ -82,6 +83,51 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(after.shape, before.shape)
             self.assertFalse(np.allclose(before, after))
             self.assertEqual(arrays["obsm__X_umap_harmony_theta2_lambda1"].shape, (before.shape[0], 2))
+
+    def run_job(self, text):
+        import numpy as np
+
+        import zmap_annotate_c4 as c4
+        from zmap_embedding import build_grid
+
+        plan = self.plan()
+        update(plan, text)
+        job = {"grid": build_grid(plan), "pca_source": plan["pca_source"], "matrix_kind": "counts",
+               "harmony": {k: v for k, v in plan["harmony"].items() if k != "batches"}}
+        with tempfile.TemporaryDirectory() as folder:
+            run_dir = Path(folder)
+            shutil.copyfile(HALEY, run_dir / "input.h5ad")
+            c4.compute_embedding(run_dir, {"embedding": job, "count_layer": "raw_nolog"})
+            arrays = dict(np.load(run_dir / "embedding.npz"))
+            result = json.loads((run_dir / "result.json").read_text())
+        return plan, arrays, result["embedding_params"]["grid"][0]
+
+    @unittest.skipUnless(importlib.util.find_spec("scanorama") and importlib.util.find_spec("scanpy"),
+                         "needs scanorama and scanpy")
+    def test_scanorama_job(self):
+        plan, arrays, run = self.run_job("用 scanorama，alpha 0.2")
+        self.assertEqual(plan["harmony"]["method"], "scanorama")
+        corrected = arrays["obsm__X_scanorama_knn20_sigma15_alpha0p2"]
+        self.assertEqual(corrected.shape[0], 838)
+        self.assertEqual(arrays["obsm__X_umap_scanorama_knn20_sigma15_alpha0p2"].shape, (838, 2))
+        self.assertTrue(run["harmony"]["scanorama"])                    # the version is recorded
+
+    @unittest.skipUnless(importlib.util.find_spec("scvi") and importlib.util.find_spec("scanpy"), "needs scvi-tools")
+    def test_scvi_job(self):
+        plan, arrays, run = self.run_job("use scvi, n_latent 10, max_epochs 5")
+        self.assertEqual(plan["harmony"]["method"], "scvi")
+        self.assertEqual(arrays["obsm__X_scVI_latent10_layers2_epochs5"].shape, (838, 10))
+        self.assertEqual(arrays["obsm__X_umap_scVI_latent10_layers2_epochs5"].shape, (838, 2))
+        self.assertEqual(run["harmony"]["epochs_trained"], 5)
+
+    def test_methods_in_the_plan(self):
+        plan = self.plan()
+        self.assertIn("「用 scVI」", question(plan))
+        update(plan, "用 scVI")
+        self.assertEqual((plan["harmony"]["method"], plan["harmony"]["n_latent"]), ("scvi", 30))
+        self.assertIn("X_scVI_latent30_layers2", question(plan))
+        update(plan, "用 Harmony，theta 4")
+        self.assertEqual((plan["harmony"]["method"], plan["harmony"]["theta"]), ("harmony", 4.0))
 
 
 if __name__ == "__main__":

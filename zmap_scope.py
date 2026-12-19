@@ -98,7 +98,7 @@ TOOL_WORDS = re.compile(
     r"轨迹|启动子|可及性|发育阶段|发育时间|体节期|胚胎|箱线图|小提琴图|富集分析|参考数据|参考图谱|单细胞|测序|批次|去批次|整合效果|"
     r"(?<![a-z])(?:c4|atlas|portal|markers?|annotate|doublets?|heatmap|crosstab|permutation|differential|trajectory|"
     r"promoters?|accessib\w*|peaks?|atac|scrna|snrna|rna-?seq|hpf|somites?|embryos?|developmental|scrublet|scdblfinder|"
-    r"scanpy|seurat|embeddings?|projections?|projected|benchmark\w*|violin|boxplot|enrichment|knn|min_dist|neighbors|zebrafish\s+atlas|batch\w*|scib|i?lisi|clisi|kbet|harmony|pcr|bras|graph\s+connectivity|silhouette|isolated\s+labels?|nmi|"
+    r"scanpy|seurat|embeddings?|projections?|projected|benchmark\w*|violin|boxplot|enrichment|knn|min_dist|neighbors|zebrafish\s+atlas|batch\w*|scib|i?lisi|clisi|kbet|harmony|scanorama|scvi|pcr|bras|graph\s+connectivity|silhouette|isolated\s+labels?|nmi|"
     r"reference\s+(?:atlas|map\w*|data)|single[-\s]cell)(?![a-z])|\d+\s*hpf|\bpc\d+\b", re.I)
 GREETING_ONLY = re.compile(
     r"\s*(?:你好|您好|嗨|哈喽|在吗|谢谢|多谢|感谢|谢了|再见|好的|好|可以|行|确认|取消|不用了?|算了|没事|ok(?:ay)?|"

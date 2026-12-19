@@ -141,7 +141,7 @@ TECHNICAL = __import__("re").compile(r"platform|technolog|chemistry|study|librar
 BIOLOGICAL = __import__("re").compile(r"stage|time|hpf|age|condition|treat|genotype|tissue|sex|perturb|dose", __import__("re").I)
 
 
-def verdict(result):
+def verdict(result, h=None):
     """A rule-based reading of the numbers (used when the local model is not available)."""
     from zmap_i18n import T
 
@@ -160,8 +160,10 @@ def verdict(result):
         lines.append(T("批次混合度几乎没变（{0:.2f} → {1:.2f}），这次校正效果有限。", before, after))
     technical = [name for name, _ in result.get("confounders") or [] if TECHNICAL.search(name)]
     if technical and after < 0.5:
-        lines.append(T("批次对应的是不同的 {0}（技术差异），校正后仍分得很开：可以把 theta 调大（比如 4）或 lambda 调小（比如 0.5）再做一次，"
-                       "并注意细胞类型纯度不要明显下降。", "/".join(technical[:2])))
+        from zmap_harmony import change_text, stronger
+
+        lines.append(T("批次对应的是不同的 {0}（技术差异），校正后仍分得很开：可以校正强一点（{1}）再做一次，"
+                       "并注意细胞类型纯度不要明显下降。", "/".join(technical[:2]), change_text(stronger(h or {})[:2])))
     if purity:
         p_before, p_after = purity
         if p_before - p_after > 0.05:

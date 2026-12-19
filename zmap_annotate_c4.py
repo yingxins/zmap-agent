@@ -91,6 +91,12 @@ def check_tools(python, analysis="annotate", rscript=""):
              "embedding": "import scanpy as sc, umap; print(sc.__version__, umap.__version__)",
              "harmony": "import scanpy as sc, umap, harmonypy, importlib.metadata as m; "
                         "print(sc.__version__, umap.__version__, m.version('harmonypy'))",
+             "scanorama": "import scanpy as sc, umap, scanorama, importlib.metadata as m; "
+                          "print(sc.__version__, umap.__version__, m.version('scanorama'))",
+             # scvi-tools and torch are only looked up here (importing them on the login node is slow)
+             "scvi": "import importlib.metadata as m, importlib.util as u; "
+                     "assert all(u.find_spec(p) for p in ('scvi', 'torch', 'scanpy', 'umap', 'skmisc')); "
+                     "print(m.version('scvi-tools'), m.version('torch'), m.version('scanpy'))",
              # Checked without importing: scib-metrics pulls in JAX, whose jaxlib needs AVX, and the C4 login node
              # (where this check runs) has no AVX. The job itself runs on a compute node.
              "batch": "import importlib.metadata as m, importlib.util as u; "
@@ -105,6 +111,8 @@ def check_tools(python, analysis="annotate", rscript=""):
     cache = read_json(cache_path) if cache_path.is_file() else {}
     for program, command, env in checks:
         path = Path(program)
+        if not path.is_file() and analysis in ("scanorama", "scvi"):
+            raise ValueError(integrate_install(program, missing=True))
         if not path.is_file():
             raise ValueError(f"C4 上找不到 {program}。请在 config.json 里改成正确路径。")
         key = f"{' '.join(command)}:{path.stat().st_mtime_ns}"
@@ -114,10 +122,30 @@ def check_tools(python, analysis="annotate", rscript=""):
         if probe.returncode and analysis == "harmony" and "harmonypy" in probe.stderr:
             raise ValueError(f"{program} 里还没有 harmonypy。在终端运行一次（几十秒）：\n"
                              f"ssh c4 '{program} -m pip install harmonypy'\n装好后再说一次「去除批次效应」。")
+        if probe.returncode and analysis in ("scanorama", "scvi"):
+            raise ValueError(integrate_install(program, missing=False))
         if probe.returncode:
             raise ValueError(f"{program} 无法加载所需的包：" + (probe.stderr.strip().splitlines() or ["?"])[-1])
         cache[key] = probe.stdout.strip()[-200:] or "ok"
     write_json(cache_path, cache)
+
+
+def integrate_install(program, missing):
+    """The one command that makes the environment for Scanorama and scVI (CPU-only torch keeps it small)."""
+    python = Path(program)
+    env = python.parent.parent                                  # …/envs/<name>
+    pip = env / "bin" / "pip"
+    packages = f"{pip} install \"torch<2.10\" --index-url https://download.pytorch.org/whl/cpu && " \
+               f"{pip} install scvi-tools scanorama scanpy scikit-misc \"umap-learn<0.6\""
+    if missing:
+        conda = env.parent.parent / "bin" / "conda"
+        command = f"{conda} create -y -n {env.name} -c conda-forge python=3.11 && {packages}"
+        lead = f"C4 上还没有 Scanorama / scVI 的环境（{program}）。"
+    else:
+        command = packages
+        lead = f"{program} 里缺 Scanorama / scVI 需要的包。"
+    return (lead + "在终端运行下面这条命令装好（只需一次，约十分钟，不影响现有环境），装好后再说一次「去除批次效应」：\n"
+            f"ssh c4 '{command}'")
 
 
 def plan(args, code):
@@ -128,8 +156,8 @@ def plan(args, code):
     if doublets and (not methods or any(m not in DOUBLET_METHODS for m in methods)):
         raise ValueError("双细胞方法只能是 scrublet、scdblfinder 或两者。")
     rscript = args.rscript if "scdblfinder" in methods else ""
-    harmony = args.analysis == "embedding" and bool(json.loads(args.embedding or "{}").get("harmony"))
-    check_tools(args.tools_python, "harmony" if harmony else args.analysis, rscript)
+    correction = json.loads(args.embedding or "{}").get("harmony") if args.analysis == "embedding" else None
+    check_tools(args.tools_python, (correction.get("method") or "harmony") if correction else args.analysis, rscript)
     identity = {"input_sha256": args.sha256, "count_layer": args.count_layer, "tools_python": args.tools_python,
                 "code_sha256": sha256(code).hexdigest(), "projection": bool(args.projection)}
     if doublets:
@@ -141,10 +169,22 @@ def plan(args, code):
             raise ValueError("PCA/UMAP 参数组合无效（1–12 组）。")
         if spec.get("harmony"):
             h = spec["harmony"]
-            if len(grid) != 1 or not isinstance(h.get("batch_key"), str) or not (0 <= float(h.get("theta", -1)) <= 10) \
-                    or not (0 < float(h.get("lambda", 0)) <= 10) or not (0 < float(h.get("sigma", 0)) <= 1) \
-                    or not (1 <= int(h.get("max_iter", 0)) <= 100):
-                raise ValueError("Harmony 参数无效。")
+            method = h.get("method") or "harmony"
+            valid = {
+                "harmony": lambda: 0 <= float(h["theta"]) <= 10 and 0 < float(h["lambda"]) <= 10
+                and 0 < float(h["sigma"]) <= 1 and 1 <= int(h["max_iter"]) <= 100,
+                "scanorama": lambda: 5 <= int(h["knn"]) <= 100 and 1 <= float(h["sigma"]) <= 100
+                and 0 <= float(h["alpha"]) <= 1 and 500 <= int(h["batch_size"]) <= 100000,
+                "scvi": lambda: 2 <= int(h["n_latent"]) <= 100 and 1 <= int(h["n_layers"]) <= 5
+                and 16 <= int(h["n_hidden"]) <= 1024 and 0 <= int(h["max_epochs"]) <= 1000
+                and spec.get("matrix_kind") == "counts",
+            }
+            try:
+                ok = method in valid and len(grid) == 1 and isinstance(h.get("batch_key"), str) and valid[method]()
+            except (KeyError, TypeError, ValueError):
+                ok = False
+            if not ok:
+                raise ValueError("去批次参数无效（scVI 还需要原始计数）。")
         identity = dict(identity, projection=False, embedding=spec)
     if args.analysis == "batch":
         spec = json.loads(args.batch or "{}")
@@ -188,13 +228,16 @@ def submit(run_id, record, code):
     if not source.is_file() or file_sha256(source) != record["input_sha256"]:
         return dict(record, state="planned", uploaded=False, message="C4 上的输入文件缺失或与本机不一致，需要重新上传。")
     write_json(run_dir / "plan.json", record)
+    # scIB and scVI (trained on CPU) get more cores and time than the other jobs
+    heavy = "batch" if record.get("analysis") == "batch" else \
+        "scvi" if ((record.get("embedding") or {}).get("harmony") or {}).get("method") == "scvi" else ""
     script = run_dir / "worker.py"
     script.write_bytes(code)
     command = ["sbatch", "--parsable", "--job-name=zmap-" + run_id.split("-")[0] + "-" + run_id.split("-")[1][:12],
                "--chdir=" + str(Path.cwd()), "--output=" + str(run_dir / "slurm.out"),
                "--error=" + str(run_dir / "slurm.err"),
-               "--time=" + ("04:00:00" if record.get("analysis") == "batch" else "02:00:00"),
-               "--cpus-per-task=" + ("8" if record.get("analysis") == "batch" else "4"),
+               "--time=" + ("06:00:00" if heavy == "scvi" else "04:00:00" if heavy else "02:00:00"),
+               "--cpus-per-task=" + ("8" if heavy else "4"),
                "--mem=" + ("64G" if record.get("projection") or record.get("analysis") == "batch" else "32G")]
     if record.get("partition"):
         command.append("--partition=" + record["partition"])
@@ -300,6 +343,75 @@ def compute_doublets(run_dir, record):
     write_json(run_dir / "result.json", {"state": "completed", "n_cells": len(rows), "methods_run": info})
 
 
+def run_scanorama(basis, batches, h):
+    """Scanorama on the PCA (scanpy.external.pp.scanorama_integrate, which wants each batch's cells together)."""
+    import importlib.metadata
+
+    import anndata as ad
+    import numpy as np
+    import scanpy as sc
+
+    order = np.argsort(batches.to_numpy(), kind="stable")
+    holder = ad.AnnData(X=np.zeros((len(order), 1), dtype=np.float32))
+    holder.obs["batch"] = batches.to_numpy()[order]
+    holder.obsm["X_basis"] = np.ascontiguousarray(basis[order], dtype=np.float32)
+    sc.external.pp.scanorama_integrate(holder, key="batch", basis="X_basis", adjusted_basis="X_scanorama",
+                                       knn=int(h["knn"]), sigma=float(h["sigma"]), alpha=float(h["alpha"]),
+                                       batch_size=int(h["batch_size"]), verbose=0,
+                                       # exact neighbours give the same result whatever the cell order; the
+                                       # approximate search (annoy) is only used where exact would be too slow
+                                       approx=len(order) > 50000)
+    corrected = np.empty_like(holder.obsm["X_scanorama"], dtype=np.float32)
+    corrected[order] = holder.obsm["X_scanorama"]
+    return corrected, importlib.metadata.version("scanorama")
+
+
+def run_scvi(adata, layer, batches, h, n_top_genes):
+    """scVI on the raw counts of the highly variable genes (seurat_v3, per batch); CPU training with early stopping."""
+    import importlib.metadata
+    import os
+
+    import anndata as ad
+    import numpy as np
+    import scanpy as sc
+    import scvi
+    import torch
+
+    torch.set_num_threads(int(os.environ.get("SLURM_CPUS_PER_TASK", "4")))
+    scvi.settings.seed = 0
+    counts = adata.layers[layer] if layer else adata.X
+    work = ad.AnnData(X=counts.copy(), obs={"batch": batches.to_numpy()}, var=adata.var[[]])
+    work.obs_names = adata.obs_names
+    sc.pp.filter_genes(work, min_cells=3)          # genes seen in almost no cell break the HVG fit and add nothing
+    hvg = "all genes"
+    if work.n_vars > n_top_genes:
+        # seurat_v3 per batch is scVI's usual choice; its loess fit fails on small batches, so fall back step by step
+        for how, kwargs in (("seurat_v3 by batch", {"flavor": "seurat_v3", "batch_key": "batch"}),
+                            ("seurat_v3", {"flavor": "seurat_v3"})):
+            try:
+                sc.pp.highly_variable_genes(work, n_top_genes=n_top_genes, **kwargs)
+                hvg = how
+                break
+            except ValueError:
+                continue
+        else:
+            logged = work.copy()
+            sc.pp.normalize_total(logged, target_sum=1e4)
+            sc.pp.log1p(logged)
+            sc.pp.highly_variable_genes(logged, n_top_genes=n_top_genes, flavor="seurat")
+            work.var["highly_variable"] = logged.var["highly_variable"].to_numpy()
+            hvg = "seurat on log-normalised counts"
+        work = work[:, work.var["highly_variable"].to_numpy()].copy()
+    scvi.model.SCVI.setup_anndata(work, batch_key="batch")
+    model = scvi.model.SCVI(work, n_latent=int(h["n_latent"]), n_layers=int(h["n_layers"]),
+                            n_hidden=int(h["n_hidden"]), gene_likelihood="nb")
+    model.train(max_epochs=int(h["max_epochs"]) or None, accelerator="cpu", early_stopping=True)
+    latent = np.asarray(model.get_latent_representation(), dtype=np.float32)
+    epochs = len(model.history.get("elbo_train", [])) if hasattr(model, "history") else None
+    return latent, {"scvi": importlib.metadata.version("scvi-tools"), "epochs_trained": epochs, "n_genes_used": int(work.n_vars),
+                    "hvg": hvg}
+
+
 def compute_embedding(run_dir, record):
     """Inside the job: scanpy PCA → neighbours → UMAP for every parameter set of the grid.
 
@@ -338,9 +450,12 @@ def compute_embedding(run_dir, record):
         return pcas[(n_top, n_comps)]
 
     harmony = spec.get("harmony")
+    method = (harmony or {}).get("method") or "harmony"
     for entry in spec["grid"]:
         done = dict(entry)
-        if spec.get("pca_source"):
+        if harmony and method == "scvi":
+            basis = None                           # scVI learns from the counts, not from a PCA
+        elif spec.get("pca_source"):
             basis = np.asarray(adata.obsm[spec["pca_source"]], dtype=np.float32)
         else:
             basis, uns = pca_for(entry["n_top_genes"], entry["n_comps"])
@@ -349,14 +464,23 @@ def compute_embedding(run_dir, record):
                 arrays[f"varratio__{entry['pca_key']}"] = np.asarray(uns["variance_ratio"], dtype=np.float32)
                 arrays[f"variance__{entry['pca_key']}"] = np.asarray(uns["variance"], dtype=np.float32)
         if harmony and entry.get("harmony_key"):
+            batches = adata.obs[harmony["batch_key"]].astype(str)
+            if batches.nunique() < 2:
+                raise ValueError(f"obs.{harmony['batch_key']} 只有一个批次，没有可校正的。")
+        if harmony and entry.get("harmony_key") and method == "scanorama":
+            corrected, version = run_scanorama(basis, batches, harmony)
+            arrays[f"obsm__{entry['harmony_key']}"] = basis = corrected
+            done["harmony"] = dict(harmony, scanorama=version)
+        elif harmony and entry.get("harmony_key") and method == "scvi":
+            corrected, info = run_scvi(adata, layer, batches, harmony, int(entry["n_top_genes"]))
+            arrays[f"obsm__{entry['harmony_key']}"] = basis = corrected
+            done["harmony"] = dict(harmony, **info)
+        elif harmony and entry.get("harmony_key"):
             # Harmony on the PCA: the corrected components replace the PCA as the basis of the UMAP
             import importlib.metadata
 
             import harmonypy
 
-            batches = adata.obs[harmony["batch_key"]].astype(str)
-            if batches.nunique() < 2:
-                raise ValueError(f"obs.{harmony['batch_key']} 只有一个批次，没有可校正的。")
             out = harmonypy.run_harmony(basis, batches.to_frame(), [harmony["batch_key"]], theta=float(harmony["theta"]),
                                         lamb=float(harmony["lambda"]), sigma=float(harmony["sigma"]),
                                         max_iter_harmony=int(harmony["max_iter"]), random_state=0, verbose=False)

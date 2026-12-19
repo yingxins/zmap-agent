@@ -16,6 +16,7 @@ DEFAULTS = {
     "zmap_tools_python": "/path/on/cluster/anaconda3/envs/ZMAP-cpu/bin/python",   # where zmap-tools imports
     "doublet_rscript": "/path/on/cluster/anaconda3/envs/doublets/bin/Rscript",   # R with scDblFinder
     "scib_python": "/path/on/cluster/anaconda3/envs/scib/bin/python",   # Python with scib-metrics (batch effects)
+    "integrate_python": "/path/on/cluster/anaconda3/envs/integrate/bin/python",   # Scanorama and scVI
     "annotate_partition": "",                         # SLURM partition for ZMAP annotation ("" = default)
     "query_engine": "first",                          # off | first (the structured query layer answers file questions)
     "router_engine": "first",                         # off | first (ask whether a question means the upload or ZMAP)

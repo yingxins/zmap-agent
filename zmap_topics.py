@@ -280,6 +280,8 @@ def embedding_plot(key, name, turn):
     terms = ((r"\bpc\d*\b|主成分|principal", T("主成分（PC）：表达矩阵里方差最大的方向，PC1 解释的方差最多，依次递减。坐标轴上的百分比是该 PC 解释的方差占比。")),
              (r"umap", T("UMAP：把高维的近邻关系压到二维的可视化。距离近的点在原空间里也近，但两个群之间的距离和群的大小没有定量含义。")),
              (r"harmony", T("X_pca_harmony：Harmony 去批次后的主成分。和 X_pca 比，同一细胞类型里不同批次应混得更开。")),
+             (r"scanorama", T("X_scanorama：Scanorama 去批次后的主成分。")),
+             (r"scvi", T("X_scVI：scVI 从原始计数学到的潜空间，批次的影响已去掉。")),
              (r"轴|axis|axes|坐标", T("UMAP 的坐标轴没有单位和含义，只看相对位置；PCA 的坐标轴是主成分得分。")))
     steps = [T("说「按 sample 着色」看批次是否混在一起，「按细胞类型着色」看类型是否分开。"),
              T("说「cdx4 呢」把同一张图按基因表达着色。"),
@@ -330,23 +332,44 @@ def answer_about(topic, about, term="", question=""):
 
 
 def harmony(run, name, keys, turn):
-    """A Harmony result: its parameters, its words, and how to check it (the scIB evaluation on the new file)."""
+    """A batch-correction result (Harmony, Scanorama or scVI): its parameters, its words, and how to check it
+    (the scIB evaluation on the new file)."""
+    from zmap_harmony import METHODS, change_text, label_of, method_of, stronger, weaker
+
     h = run.get("harmony") or {}
-    corrected = run.get("harmony_key", "X_pca_harmony")
-    before = run.get("pca_key") or "X_pca"
-    params = ((T("批次列"), f"obs.{h.get('batch_key', '?')}", ""), ("theta", f"{h.get('theta', 2):g}", T("多样性惩罚")),
-              ("lambda", f"{h.get('lambda', 1):g}", T("岭惩罚")), ("sigma", f"{h.get('sigma', 0.1):g}", T("软聚类宽度")),
-              ("max_iter", str(h.get("max_iter", 10)), ""), ("harmonypy", str(h.get("harmonypy", "?")), ""),
-              (T("新增 obsm"), ", ".join(keys), ""))
-    terms = ((r"theta|θ|多样性", T("theta（多样性惩罚）：越大，Harmony 越强制每个聚类里各批次的比例接近整体比例；太大可能把真实的类型差异也抹平。默认 2。")),
-             (r"lambda|λ|岭", T("lambda（岭惩罚）：限制每个批次的校正幅度；越小校正越强。默认 1。")),
-             (r"sigma|σ|软聚类", T("sigma：软聚类的宽度，越大每个细胞同时属于更多聚类。默认 0.1。")),
-             (r"max[_\s-]?iter|迭代|iteration", T("max_iter：Harmony 交替“软聚类 → 按批次线性校正”的轮数，收敛后会提前停止。")),
-             (r"harmony", T("Harmony：在主成分空间里，把细胞软聚类后，对每个聚类按批次做线性校正，迭代到各批次在每个聚类里混合。"
-                            "它只改主成分（{0}），不改表达矩阵；差异表达仍应在原始计数上做，并把批次当协变量。", corrected)))
+    method, label = method_of(h), label_of(h)
+    corrected = run.get("harmony_key") or METHODS[method]["key"]
+    before = run.get("pca_key") or run.get("pca_source") or "X_pca"
+    shown = lambda v: f"{v:g}" if isinstance(v, float) else str(v)
+    version = {"harmony": "harmonypy", "scanorama": "scanorama", "scvi": "scvi-tools"}[method]
+    params = ((T("方法"), label, ""), (T("批次列"), f"obs.{h.get('batch_key', '?')}", "")) + tuple(
+        (key, shown(h.get(key, spec["default"])) if (method, key) != ("scvi", "max_epochs") or h.get(key) else T("自动"), "")
+        for key, spec in METHODS[method]["params"].items()) + (
+        (version, str(h.get({"harmony": "harmonypy"}.get(method, method)) or "?"), ""), (T("新增 obsm"), ", ".join(keys), ""))
+    terms = {
+        "harmony": ((r"theta|θ|多样性", T("theta（多样性惩罚）：越大，Harmony 越强制每个聚类里各批次的比例接近整体比例；太大可能把真实的类型差异也抹平。默认 2。")),
+                    (r"lambda|λ|岭", T("lambda（岭惩罚）：限制每个批次的校正幅度；越小校正越强。默认 1。")),
+                    (r"sigma|σ|软聚类", T("sigma：软聚类的宽度，越大每个细胞同时属于更多聚类。默认 0.1。")),
+                    (r"max[_\s-]?iter|迭代|iteration", T("max_iter：Harmony 交替“软聚类 → 按批次线性校正”的轮数，收敛后会提前停止。")),
+                    (r"harmony", T("Harmony：在主成分空间里，把细胞软聚类后，对每个聚类按批次做线性校正，迭代到各批次在每个聚类里混合。"
+                                   "它只改主成分（{0}），不改表达矩阵；差异表达仍应在原始计数上做，并把批次当协变量。", corrected))),
+        "scanorama": ((r"alpha|α|阈值", T("alpha：两批之间的相似度达到这个阈值才对齐；越小越容易对齐（校正越强）。默认 0.1。")),
+                      (r"knn|近邻", T("对齐近邻数 knn：在两批之间找“互为近邻”的细胞对时看几个近邻；越大越容易找到对应细胞。默认 20。")),
+                      (r"sigma|σ|平滑", T("sigma：把细胞对的校正向量平滑到周围细胞时的高斯宽度；越大校正越平滑。默认 15。")),
+                      (r"batch[_\s-]?size", T("batch_size：每次处理的细胞数，只影响内存和速度，不影响结果。")),
+                      (r"scanorama", T("Scanorama：在主成分空间里找不同批次之间互为近邻的细胞对（类似全景拼接），沿这些细胞对把批次逐个拼接对齐。"
+                                       "它只改主成分（{0}），不改表达矩阵。", corrected))),
+        "scvi": ((r"latent|潜|隐变量", T("n_latent：潜空间维度。scVI 把每个细胞的表达压缩成这么多维，批次作为单独的输入不进入潜空间。默认 30。")),
+                 (r"layers|层数", T("n_layers：编码器和解码器的隐藏层数。默认 2。")),
+                 (r"hidden|隐藏", T("n_hidden：每个隐藏层的节点数。默认 128。")),
+                 (r"epoch|训练轮", T("max_epochs：训练轮数；不写就用 scvi-tools 的默认（最多 400，细胞越多越少），并在验证损失不再下降时早停。")),
+                 (r"scvi", T("scVI：用原始计数训练一个变分自编码器（负二项分布），把批次当作解码器的协变量，潜空间（{0}）里就去掉了批次的影响。"
+                             "它不改表达矩阵；差异表达仍在原始计数上做。", corrected))),
+    }[method]
     steps = (T("说「评估批次效应」，用 scIB 比较 {0}（校正前）和 {1}（校正后）：批次指标应变好，生物信号保留不应明显下降。", before, corrected),
              T("在 UMAP 上按批次和按细胞类型分别着色：同一类型里批次应混在一起，不同类型仍应分开。"),
-             T("如果不同类型被混到一起，把 theta 调小（比如 1）再做一次；批次仍分得开，可以把 theta 调大或 lambda 调小。"))
-    reading = (T("Harmony 只校正了主成分和由它画的 UMAP；表达矩阵没变，差异表达和 marker 仍在原始数据上算。"),)
-    return Topic("harmony", T("Harmony 去批次（{0}）", name), params, terms, reading, steps, turn)
+             T("如果不同类型被混到一起，校正弱一点再做一次（{0}）；批次仍分得开，可以校正强一点（{1}），或换一种方法比较。",
+               change_text(weaker(h)[:1]), change_text(stronger(h)[:2])))
+    reading = (T("{0} 只校正了嵌入（{1}）和由它画的 UMAP；表达矩阵没变，差异表达和 marker 仍在原始数据上算。", label, corrected),)
+    return Topic("harmony", T("{0} 去批次（{1}）", label, name), params, terms, reading, steps, turn)
 

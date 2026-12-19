@@ -1,8 +1,12 @@
-"""「去除批次效应」: Harmony on C4, with the parameters confirmed first.
+"""「去除批次效应」: Harmony, Scanorama or scVI on C4, with the parameters confirmed first.
 
-The plan is an embedding plan (zmap_embedding) with a ``harmony`` part, so it runs as the same C4 job (scanpy PCA,
-then harmonypy, then neighbours + UMAP on the corrected components) and its result is written, plotted and kept
-the same way. Nothing runs before the user confirms the parameters and then the plan.
+The plan is an embedding plan (zmap_embedding) with a ``harmony`` part — the batch-correction settings, whose
+``method`` is harmony (default), scanorama or scvi — so it runs as the same C4 job (the method, then neighbours +
+UMAP on the corrected embedding) and its result is written, plotted and kept the same way. Nothing runs before the
+user confirms the parameters and then the plan.
+
+* Harmony (harmonypy) and Scanorama (scanpy.external.pp.scanorama_integrate) correct the PCA;
+* scVI (scvi-tools) learns a latent space from the raw counts of the highly variable genes.
 
 Parameters (all shown before anything runs; change them by writing them, e.g. 「theta 1」「批次用 condition」):
 
@@ -24,7 +28,7 @@ WANTS = re.compile(
     r"(?<![a-z])(?:remove|correct(?:\s+for)?|regress\s+out|get\s+rid\s+of|fix|eliminate)\s+(?:the\s+)?(?:batch(?:es)?|"
     r"batch\s+effects?|sample\s+effects?)(?![a-z])|"
     r"(?<![a-z])batch(?:[\s-]+effect)?[\s-]+(?:correction|removal|integration)(?![a-z])|"
-    r"(?<![a-z])integrate\s+(?:the\s+|my\s+)?(?:batches|samples)(?![a-z])|(?<![a-z_])harmony(?![a-z_])",
+    r"(?<![a-z])integrate\s+(?:the\s+|my\s+)?(?:batches|samples)(?![a-z])|(?<![a-z_])(?:harmony|scanorama|scvi)(?![a-z_])",
     re.I)
 EVALUATE = re.compile(r"评估|计算|算一下|有多强|多大|效果|好不好|怎么样|如何|有没有用|成功|有效|你觉得|lisi|kbet|scib|"
                       r"(?<![a-z])(?:successful|success|succeeded|worked|do\s+you\s+think|is\s+it|was\s+it)(?![a-z])|"
@@ -38,6 +42,96 @@ HARMONY = {   # name → default, range, kind, words (both languages)
     "max_iter": {"default": 10, "range": (1, 100), "kind": int,
                  "words": r"max[_\s-]?iter(?:_harmony)?|iterations?|迭代(?:次数|轮数)?|轮数"},
 }
+SCANORAMA = {
+    "knn": {"default": 20, "range": (5, 100), "kind": int, "words": r"(?:scanorama|对齐|alignment)[_\s-]*(?:knn|近邻数?)|mnn[_\s-]*knn"},
+    "sigma": {"default": 15.0, "range": (1.0, 100.0), "kind": float, "words": r"sigma|σ|平滑宽度"},
+    "alpha": {"default": 0.1, "range": (0.0, 1.0), "kind": float, "words": r"alpha|α|对齐阈值"},
+    "batch_size": {"default": 5000, "range": (500, 100000), "kind": int, "words": r"batch[_\s-]?size|批大小"},
+}
+SCVI = {
+    "n_latent": {"default": 30, "range": (2, 100), "kind": int, "words": r"n[_\s-]?latent|latent|潜变量(?:维度|维数)?|隐变量(?:维度|维数)?"},
+    "n_layers": {"default": 2, "range": (1, 5), "kind": int, "words": r"n[_\s-]?layers|层数"},
+    "n_hidden": {"default": 128, "range": (16, 1024), "kind": int, "words": r"n[_\s-]?hidden|hidden|隐藏层(?:宽度|大小|节点数)?"},
+    "max_epochs": {"default": 0, "range": (0, 1000), "kind": int,     # 0 = scvi-tools' own: min(400, 20000/细胞数×400)
+                   "words": r"max[_\s-]?epochs?|epochs?|训练轮数"},
+}
+METHODS = {   # name → label, the names its results are saved under, its parameters, where it runs
+    "harmony": {"label": "Harmony", "key": "X_pca_harmony", "umap": "X_umap_harmony", "params": HARMONY,
+                "words": r"harmony", "python": "zmap_tools_python", "basis": "pca"},
+    "scanorama": {"label": "Scanorama", "key": "X_scanorama", "umap": "X_umap_scanorama", "params": SCANORAMA,
+                  "words": r"scanorama", "python": "integrate_python", "basis": "pca"},
+    "scvi": {"label": "scVI", "key": "X_scVI", "umap": "X_umap_scVI", "params": SCVI,
+             "words": r"scvi(?:[\s-]?tools)?", "python": "integrate_python", "basis": "counts"},
+}
+
+
+def method_of(h):
+    return (h or {}).get("method") or "harmony"
+
+
+def label_of(h):
+    return METHODS[method_of(h)]["label"]
+
+
+def settings(method, batch_key, batches=None):
+    return {"method": method, "batch_key": batch_key, "batches": batches,
+            **{name: spec["default"] for name, spec in METHODS[method]["params"].items()}}
+
+
+def describe(h, versions=True):
+    """「Harmony：批次列 obs.batch，theta 2、lambda 1、sigma 0.1、max_iter 10（harmonypy 0.2.0）」."""
+    method = method_of(h)
+    shown = []
+    for name, spec in METHODS[method]["params"].items():
+        value = h.get(name, spec["default"])
+        if method == "scvi" and name == "max_epochs" and not value:
+            shown.append(T("max_epochs 自动"))
+        else:
+            shown.append(f"{name} {value:g}" if isinstance(value, float) else f"{name} {value}")
+    text = T("{0}：批次列 obs.{1}，{2}", label_of(h), h.get("batch_key", "?"), "、".join(shown))
+    version = h.get("harmonypy") or h.get("scanorama") or h.get("scvi")
+    if versions and version:
+        text += "（{0} {1}）".format({"harmony": "harmonypy", "scanorama": "scanorama", "scvi": "scvi-tools"}[method], version)
+    return text
+
+
+def stronger(h):
+    """Parameter changes for a stronger correction next round: [(name, old, new, why)], most direct first."""
+    method, value = method_of(h), lambda name: h.get(name, METHODS[method_of(h)]["params"][name]["default"])
+    if method == "scanorama":
+        return [("alpha", value("alpha"), round(max(value("alpha") / 2, 0.01), 3), T("阈值越低，越多的细胞对被当成跨批次同类而对齐")),
+                ("knn", value("knn"), min(value("knn") * 2, 100), T("每个细胞看更多近邻，更容易找到另一批里的对应细胞"))]
+    if method == "scvi":
+        epochs = value("max_epochs")
+        steps = [("max_epochs", epochs or T("自动"), 400 if not epochs or epochs < 400 else epochs * 2,
+                  T("训练更充分，批次信息在潜空间里去得更干净"))]
+        if value("n_latent") > 10:
+            steps.append(("n_latent", value("n_latent"), max(value("n_latent") // 2, 10), T("维度少一些，模型更难保留批次这类次要变化")))
+        return steps
+    theta, lamb, iters = float(value("theta")), float(value("lambda")), int(value("max_iter"))
+    steps = [("theta", theta, max(theta + 2, theta * 2), T("最直接：更强地要求每个簇里各批次都有"))]
+    if iters < 20:
+        steps.append(("max_iter", iters, 20, T("{0} 轮可能还没收敛", iters)))
+    steps.append(("lambda", lamb, lamb / 2, T("岭惩罚越小，每个簇的校正幅度越大")))
+    return steps
+
+
+def weaker(h):
+    """Parameter changes for a gentler correction (over-corrected): [(name, old, new)]."""
+    method, value = method_of(h), lambda name: h.get(name, METHODS[method_of(h)]["params"][name]["default"])
+    if method == "scanorama":
+        return [("alpha", value("alpha"), min(value("alpha") * 2, 1.0)), ("knn", value("knn"), max(value("knn") // 2, 5))]
+    if method == "scvi":
+        return [("n_latent", value("n_latent"), min(value("n_latent") * 2, 100))]
+    return [("theta", float(value("theta")), max(float(value("theta")) / 2, 0.5)), ("lambda", float(value("lambda")), float(value("lambda")) * 2)]
+
+
+def change_text(steps):
+    """「theta 2 → 4、lambda 1 → 0.5」."""
+    shown = lambda v: f"{v:g}" if isinstance(v, (int, float)) else str(v)
+    return "、".join(f"{name} {shown(old)} → {shown(new)}" for name, old, new, *_ in steps)
+
+
 CONFIRM = re.compile(r"^(?:确认|开始|好|好的|可以|行|对|是|是的|没问题|就这样|跑吧|算吧|ok|okay|yes|y|go|run|start|confirm|sure)\b"
                      r"|^(?:用|按)(?:默认|这些)", re.I)
 CANCEL = re.compile(r"^(?:取消|算了|不用|不要|不算了|cancel|stop|no|never\s*mind)", re.I)
@@ -73,12 +167,12 @@ def harmony_plan(path, dataset, text):
 
     spec = choose(path, text)
     if not spec.get("batch_key"):
-        raise NotHarmony(T("这份文件里没有找到批次或样本列，没法做 Harmony。请说「批次用 <列名>」指定。"))
+        raise NotHarmony(T("这份文件里没有找到批次或样本列，没法去批次。请说「批次用 <列名>」指定。"))
     keys = obsm_keys(dataset)
     plan = {"targets": ["pca", "umap"], "pca_source": None, "existing": [],
             "params": {name: [spec_["default"]] for name, spec_ in PARAMS.items()}, "keys": sorted(keys),
-            "harmony": {"batch_key": spec["batch_key"], "batches": spec.get("batches"),
-                        **{name: h["default"] for name, h in HARMONY.items()}},
+            "harmony": settings("harmony", spec["batch_key"], spec.get("batches")),
+            "matrix_kind": spec.get("matrix_kind"),
             "categories": sorted(spec.get("categories") or []), "conditions": spec.get("conditions") or [],
             "file_pca": [k for k in keys if k.casefold().startswith("x_pca") and "harmony" not in k.casefold()]}
     # Harmony starts from the file's own PCA when it has one (nothing new is saved for it); only a file without a
@@ -110,9 +204,9 @@ def notes(path, plan):
                       if c.name in columns and columns[c.name].kind == "category"]
         overlapping = confounded_with(dataset, lexicon.rows.get("obs", 0), batch_key, conditions)
     if batch_key in conditions:          # 「批次用 condition」: the treatment itself would be corrected away
-        return [T("注意：obs.{0} 看起来是处理条件，不是批次。用它做 Harmony 会把处理带来的真实差异当成批次去掉；"
+        return [T("注意：obs.{0} 看起来是处理条件，不是批次。用它去批次会把处理带来的真实差异当成批次去掉；"
                   "通常应选样本或测序批次那一列。", batch_key)]
-    return [T("注意：每个 {0} 只对应一个 {1}。Harmony 会把 {0} 之间的差异当成批次去掉，{1} 的真实差异也会一起被抹掉；"
+    return [T("注意：每个 {0} 只对应一个 {1}。去批次会把 {0} 之间的差异当成批次去掉，{1} 的真实差异也会一起被抹掉；"
               "之后要比较 {1} 的话，请用和它不重叠的批次列，或者在未校正的数据上比较。", batch_key, condition)
             for condition in overlapping]
 
@@ -121,16 +215,26 @@ def _numbers(text):
     return [float(v) for v in re.findall(r"(?<![a-z_\d.])\d+(?:\.\d+)?(?![\d.])", text)]
 
 
-def key_tag(h):
-    """「_theta2_lambda1」 (+ 「_sigma0p05」「_iter20」 when not the default) for the names Harmony saves under."""
+def key_tag(h, n_top_genes=2000):
+    """The parameters in the saved names: Harmony 「_theta2_lambda1」 (+ 「_sigma0p05」「_iter20」), Scanorama
+    「_knn20_sigma15_alpha0p1」 (+ 「_bs10000」), scVI 「_latent30_layers2」 (+ 「_hidden256」「_epochs200」「_hvg3000」);
+    the optional ones only when not the default."""
     from zmap_embedding import _tag_value
 
-    tag = f"_theta{_tag_value(float(h['theta']))}_lambda{_tag_value(float(h['lambda']))}"
-    if float(h["sigma"]) != HARMONY["sigma"]["default"]:
-        tag += f"_sigma{_tag_value(float(h['sigma']))}"
-    if int(h["max_iter"]) != HARMONY["max_iter"]["default"]:
-        tag += f"_iter{int(h['max_iter'])}"
-    return tag
+    method = method_of(h)
+    value = lambda name: _tag_value(METHODS[method]["params"][name]["kind"](h[name]))
+    default = lambda name: METHODS[method]["params"][name]["kind"](h[name]) == METHODS[method]["params"][name]["default"]
+    if method == "scanorama":
+        tag = f"_knn{value('knn')}_sigma{value('sigma')}_alpha{value('alpha')}"
+        return tag + ("" if default("batch_size") else f"_bs{value('batch_size')}")
+    if method == "scvi":
+        tag = f"_latent{value('n_latent')}_layers{value('n_layers')}"
+        tag += "" if default("n_hidden") else f"_hidden{value('n_hidden')}"
+        tag += "" if default("max_epochs") else f"_epochs{value('max_epochs')}"
+        return tag + ("" if int(n_top_genes) == 2000 else f"_hvg{int(n_top_genes)}")
+    tag = f"_theta{value('theta')}_lambda{value('lambda')}"
+    tag += "" if default("sigma") else f"_sigma{value('sigma')}"
+    return tag + ("" if default("max_iter") else f"_iter{value('max_iter')}")
 
 
 def update(plan, text):
@@ -139,8 +243,17 @@ def update(plan, text):
 
     lower = normalized(text)
     changed = []
+    named = [m for m, spec in METHODS.items() if re.search(rf"(?<![a-z_])(?:{spec['words']})(?![a-z])", lower)]
+    if len(named) == 1 and named[0] != method_of(plan["harmony"]):
+        h = plan["harmony"]
+        if named[0] == "scvi" and plan.get("matrix_kind") not in (None, "counts"):
+            raise NotHarmony(T("scVI 需要原始计数（整数），这份文件只有{0}；可以用 Harmony 或 Scanorama。",
+                               {"tpm": "TPM", "log": T("取过对数的值")}.get(plan.get("matrix_kind"), plan.get("matrix_kind"))))
+        plan["harmony"] = settings(named[0], h["batch_key"], h.get("batches"))
+        changed.append("method")
+    params = METHODS[method_of(plan["harmony"])]["params"]
     found = []
-    for name, h in HARMONY.items():
+    for name, h in params.items():
         for match in re.finditer(r"(?<![a-z0-9])(?:" + h["words"] + r")(?![a-z])", lower):
             found.append((match.start(), match.end(), name))
     found.sort()
@@ -151,12 +264,12 @@ def update(plan, text):
         values = _numbers(span.group(0) if span else "")
         if not values:
             continue
-        low, high = HARMONY[name]["range"]
+        low, high = params[name]["range"]
         if len(values) > 1:
-            raise NotHarmony(T("Harmony 每个参数一次只取一个值（{0} 收到 {1} 个）。", name, len(values)))
+            raise NotHarmony(T("{0} 每个参数一次只取一个值（{1} 收到 {2} 个）。", label_of(plan["harmony"]), name, len(values)))
         if not low <= values[0] <= high:
             raise NotHarmony(T("{0} 的取值要在 {1}–{2} 之间（收到 {3}）。", name, f"{low:g}", f"{high:g}", f"{values[0]:g}"))
-        plan["harmony"][name] = HARMONY[name]["kind"](values[0])
+        plan["harmony"][name] = params[name]["kind"](values[0])
         changed.append(name)
     for name in plan.get("categories") or []:
         if re.search(rf"(?:批次|batch(?:[\s_-]*key)?)\s*(?:列|用|是|为|=|:|：|\s)\s*{re.escape(name.casefold())}(?![a-z0-9_])",
@@ -188,7 +301,7 @@ def update(plan, text):
     except NotEmbedding as exc:
         raise NotHarmony(str(exc)) from exc
     if any(len(v) > 1 for v in plan["params"].values()):
-        raise NotHarmony(T("Harmony 一次只算一组参数；PCA/UMAP 的参数也请只写一个值。"))
+        raise NotHarmony(T("去批次一次只算一组参数；PCA/UMAP 的参数也请只写一个值。"))
     return changed
 
 
@@ -197,18 +310,35 @@ def question(plan):
     from zmap_embedding import build_grid
 
     h = plan["harmony"]
+    method = method_of(h)
     p = {name: values[0] for name, values in plan["params"].items()}
-    lines = [T("用 Harmony 去除批次效应，计算前请确认参数："),
-             T("· 批次列：obs.{0}", h["batch_key"]) + (T("（{0} 个批次）", h["batches"]) if h.get("batches") else ""),
-             (T("· PCA：用文件里现有的 {0}", plan["pca_source"]) if plan["pca_source"] else
-              T("· PCA：从计数重新算（归一化、log1p、{0:g} 个高变基因、标准化、{1:g} 个主成分）", p["n_top_genes"], p["n_comps"])
-              + (T("，只给 Harmony 用，不另存") if not plan["outputs"]["pca"] else T("，存为 {0}", plan["outputs"]["pca"]))),
-             T("· theta（多样性惩罚，越大越强制各批次混合）：{0}", f"{h['theta']:g}"),
-             T("· lambda（岭惩罚，越小校正越强）：{0:g}", h["lambda"]),
-             T("· sigma（软聚类宽度）：{0:g}", h["sigma"]),
-             T("· max_iter（Harmony 迭代轮数）：{0}", h["max_iter"]),
-             (T("· UMAP：用校正后的主成分画（knn {0:g}、n_pcs {1:g}、min_dist {2:g}）", p["n_neighbors"], p["n_pcs"], p["min_dist"])
-              if "umap" in plan["targets"] else T("· UMAP：不算"))]
+    others = "、".join(T("「用 {0}」", spec["label"]) for m, spec in METHODS.items() if m != method)
+    lines = [T("用 {0} 去除批次效应，计算前请确认参数（也可以换方法：{1}）：", label_of(h), others),
+             T("· 批次列：obs.{0}", h["batch_key"]) + (T("（{0} 个批次）", h["batches"]) if h.get("batches") else "")]
+    if method == "scvi":
+        lines.append(T("· 输入：原始计数里 {0:g} 个高变基因（seurat_v3，按批次挑选）；不用 PCA", p["n_top_genes"]))
+    else:
+        lines.append(T("· PCA：用文件里现有的 {0}", plan["pca_source"]) if plan["pca_source"] else
+                     T("· PCA：从计数重新算（归一化、log1p、{0:g} 个高变基因、标准化、{1:g} 个主成分）", p["n_top_genes"], p["n_comps"])
+                     + (T("，只给 {0} 用，不另存", label_of(h)) if not plan["outputs"]["pca"] else T("，存为 {0}", plan["outputs"]["pca"])))
+    if method == "harmony":
+        lines += [T("· theta（多样性惩罚，越大越强制各批次混合）：{0}", f"{h['theta']:g}"),
+                  T("· lambda（岭惩罚，越小校正越强）：{0:g}", h["lambda"]),
+                  T("· sigma（软聚类宽度）：{0:g}", h["sigma"]),
+                  T("· max_iter（Harmony 迭代轮数）：{0}", h["max_iter"])]
+    elif method == "scanorama":
+        lines += [T("· 对齐近邻数 knn（找跨批次互为近邻的细胞对时看几个近邻，越大越容易对齐）：{0}", h["knn"]),
+                  T("· sigma（校正向量的高斯平滑宽度，越大校正越平滑）：{0:g}", h["sigma"]),
+                  T("· alpha（批次对齐的相似度阈值，越小越容易把两批对齐）：{0:g}", h["alpha"]),
+                  T("· batch_size（每次处理的细胞数，只影响内存）：{0}", h["batch_size"])]
+    else:
+        lines += [T("· n_latent（潜空间维度）：{0}", h["n_latent"]),
+                  T("· n_layers（编码器/解码器层数）：{0}", h["n_layers"]),
+                  T("· n_hidden（每层节点数）：{0}", h["n_hidden"]),
+                  T("· max_epochs（训练轮数）：{0}", h["max_epochs"] if h["max_epochs"] else T("自动（scvi-tools 默认：最多 400，细胞越多越少），带早停")),
+                  T("· 在 C4 的 CPU 上训练，通常要几十分钟")]
+    lines.append(T("· UMAP：用校正后的嵌入画（knn {0:g}、n_pcs {1:g}、min_dist {2:g}）", p["n_neighbors"], p["n_pcs"], p["min_dist"])
+                 if "umap" in plan["targets"] else T("· UMAP：不算"))
     grid = build_grid(plan)
     keys = [k for k in (grid[0].get("pca_key"), grid[0].get("harmony_key"), grid[0].get("umap_key")) if k]
     replaced = [k for k in keys if k in plan["keys"]]
@@ -217,7 +347,8 @@ def question(plan):
         ([T("新增 obsm {0}", "、".join(added))] if added else []) +
         ([T("{0} 换成这次的结果", "、".join(replaced))] if replaced else [])) + T("；原文件不变。"))
     lines += plan.get("notes") or []      # filled by zmap_harmony.notes for the current batch column
-    lines.append(T("回复「确认」开始；要改就直接写，例如「theta 1」「批次用 condition」「重新算 PCA」「不算 umap」；回复「取消」放弃。"))
+    example = {"harmony": "「theta 1」", "scanorama": "「alpha 0.2」", "scvi": "「n_latent 20」"}[method]
+    lines.append(T("回复「确认」开始；要改就直接写，例如{0}「批次用 condition」「不算 umap」；回复「取消」放弃。", example))
     return "\n".join(lines)
 
 
@@ -271,7 +402,7 @@ def assessment(path, run):
         pass
     result = assess(path, before, run["harmony_key"], batch_key, label_key)
     result["confounders"] = confounders(path, batch_key)
-    return evidence_lines(result), verdict(result)
+    return evidence_lines(result), verdict(result, run.get("harmony"))
 
 
 def topic_for_file(path, turn):

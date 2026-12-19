@@ -267,7 +267,7 @@ def assessment(last=None):
         if strong_before and integrated:
             batch_side.append(T("校正前（{0}）批次效应明显（{1}）。", ref, _strength(pcr, ilisi, kbet)))
         elif strong_before:
-            batch_side.append(T("校正前（{0}）批次效应明显（{1}）。建议做批次校正（说「去除批次效应」用 Harmony），再用同样的指标比较校正前后。",
+            batch_side.append(T("校正前（{0}）批次效应明显（{1}）。建议做批次校正（说「去除批次效应」，可选 Harmony、Scanorama、scVI），再用同样的指标比较校正前后。",
                                 ref, _strength(pcr, ilisi, kbet)))
         elif pcr is not None or ilisi is not None or kbet is not None:
             batch_side.append(T("校正前（{0}）批次效应不强（{1}）。不一定需要去批次；如果做了，要确认生物信号分数没有因此下降。",
@@ -362,28 +362,33 @@ def next_round(scores, base, ref, integrated, spec, path=None):
                             if TECHNICAL.search(name) and re.search(r"platform|technolog|chemistry|study", name, re.I)]
         except Exception:  # noqa: BLE001 — the advice falls back to the default parameters
             pass
-    h = {"theta": 2.0, "lambda": 1.0, "max_iter": 10, **(used or {})}
-    theta, lamb, iters = float(h["theta"]), float(h["lambda"]), int(h["max_iter"])
-    was = T("（这次 theta {0:g}、lambda {1:g}、max_iter {2}）", theta, lamb, iters) if used else ""
+    from zmap_harmony import METHODS, change_text, describe, label_of, method_of, settings, stronger, weaker
+
+    guess = "scvi" if "scvi" in best.casefold() else "scanorama" if "scanorama" in best.casefold() else "harmony"
+    h = {**settings(guess, spec.get("batch_key")), **(used or {})}
+    label = label_of(h)
+    was = T("（这次 {0}）", describe(h, versions=False).split("，", 1)[-1]) if used else ""
+    others = [spec_["label"] for m, spec_ in METHODS.items() if m != method_of(h)]
+    tried = {method_of(r) for r in [used] if r}
     if still and (drop is None or drop > -0.05):
-        steps = [T("theta {0:g} → {1:g}（最直接：更强地要求每个簇里各批次都有）", theta, max(theta + 2, theta * 2))]
-        if iters < 20:
-            steps.append(T("max_iter {0} → 20（{0} 轮可能还没收敛）", iters))
-        steps.append(T("lambda {0:g} → {1:g}（岭惩罚越小，每个簇的校正幅度越大）", lamb, lamb / 2))
+        steps = stronger(h)
         lines.append(T("批次效应还没去干净，生物信号也没有变差，所以还有加大校正的余地{0}。下一轮建议一次只改一个，改完用同样的指标再比：", was)
-                     + "".join(f"\n    {i}. {step}" for i, step in enumerate(steps, 1)))
-        lines.append(T("直接说「去除批次效应，theta {0:g}」就会用新参数重跑。保存的名字带着参数（例如 X_pca_harmony_theta{1}_lambda{2}），"
-                       "在已保存的结果上再跑，几轮会放在同一个文件里，可以一起评估比较。",
-                       max(theta + 2, theta * 2), f"{max(theta + 2, theta * 2):g}".replace(".", "p"), f"{lamb:g}".replace(".", "p")))
-        if platform:
-            lines.append(T("另外，批次和 {0} 完全重合（不同平台/研究）。平台之间的差异常常大于 Harmony 能校正的范围（例如成像平台只测了几百个基因）；"
-                           "加大 theta 后 iLISI 仍然很低的话，可以只用两边都测到的基因重算 PCA，或换 scVI 这类基于计数模型的方法。", _join(platform)))
+                     + "".join(f"\n    {i}. {name} {old if isinstance(old, str) else f'{old:g}'} → {new:g}（{why}）"
+                               for i, (name, old, new, why) in enumerate(steps, 1)))
+        first = steps[0]
+        lines.append(T("直接说「用 {0} 去除批次效应，{1} {2:g}」就会用新参数重跑。保存的名字带着参数，在已保存的结果上再跑，"
+                       "几轮会放在同一个文件里，可以一起评估比较。", label, first[0], first[2]))
+        lines.append(T("也可以换一种方法比较：说{0}。", T("或").join(T("「用 {0} 去除批次效应」", o) for o in others)))
+        if platform and "scvi" not in tried:
+            lines.append(T("另外，批次和 {0} 完全重合（不同平台/研究）。平台之间的差异常常大于在主成分上校正（Harmony、Scanorama）能处理的范围"
+                           "（例如成像平台只测了几百个基因）；加大校正后 iLISI 仍然很低的话，可以只用两边都测到的基因重算 PCA，"
+                           "或试试 scVI 这类基于计数模型的方法。", _join(platform)))
     elif still:
         lines.append(T("批次效应还在，而生物信号已经下降了 {0:.2f}：再加大校正可能会抹掉细胞类型差异。先确认批次列是技术批次；"
-                       "如果是不同平台，Harmony 很难单独解决，可以只用共同基因重算 PCA，或换 scVI。", -drop))
+                       "如果是不同平台，可以只用共同基因重算 PCA，或换一种方法（{1}）比较。", -drop, " / ".join(others)))
     elif drop is not None and drop < -0.05:
-        lines.append(T("批次已经混开了，但生物信号下降了 {0:.2f}，可能校正过度{1}。下一轮把 theta 调小到 {2:g}，或把 lambda 调大到 {3:g}。",
-                       -drop, was, max(theta / 2, 0.5), lamb * 2))
+        lines.append(T("批次已经混开了，但生物信号下降了 {0:.2f}，可能校正过度{1}。下一轮校正弱一点：{2}（一次改一个）。",
+                       -drop, was, change_text(weaker(h))))
     else:
         lines.append(T("批次混合和生物信号都可以了{0}，不需要再调参数；后续分析（聚类、UMAP、注释）用 {1}。"
                        "差异表达仍然用原始计数，不要用校正后的嵌入。", was, best))
@@ -468,7 +473,7 @@ def choose(path, text, overrides=None):
         asked = [key for key in obsm if re.search(rf"(?<![a-z0-9_]){re.escape(key.casefold())}(?![a-z0-9_])", lowered)]
         embeddings = asked or [key for key in obsm if not SKIP_EMBEDDING.search(key)]
         if not embeddings:
-            raise ValueError(T("文件里没有可以评估的嵌入（PCA、Harmony 等）。可以先说「计算 PCA」，或「去除批次效应」用 Harmony 生成校正后的嵌入。"))
+            raise ValueError(T("文件里没有可以评估的嵌入（PCA、Harmony 等）。可以先说「计算 PCA」，或「去除批次效应」生成校正后的嵌入。"))
         # The file's own uncorrected PCA is the reference (PCR comparison, 「校正前」); nothing extra is computed.
         uncorrected = [key for key in obsm if "pca" in key.casefold() and not INTEGRATED.search(key)]
         reference = next((k for k in uncorrected if k.casefold() == "x_pca"), None) or next(iter(uncorrected), None)
