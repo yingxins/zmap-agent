@@ -88,7 +88,7 @@ class CardTests(unittest.TestCase):
                 if card.action:
                     self.assertGreaterEqual(len(card.examples), 6)
         # every feature step is described by a card (the infrastructure steps are not features)
-        infrastructure = {"segment", "save", "pending_intent", "label_column", "scope", "batch_talk", "follow_up", "file_lookup"}
+        infrastructure = {"segment", "save", "pending_intent", "label_column", "agent", "agent_follow_up", "scope", "batch_talk", "follow_up", "file_lookup"}
         named = {step for card in CARDS for step in card.step.split("|")}
         for name, _ in ASK_STEPS:
             if name not in infrastructure:

@@ -4,9 +4,12 @@ A local, bilingual (English / Chinese) chat interface for zebrafish single-cell 
 language about the [ZMAP](https://zmap.pages.dev/) reference atlas, Zebrahub (P32), analysis workflows on an
 HPC cluster, and your own uploaded single-cell files (`.h5ad`).
 
-Numbers are computed by code, not by a language model: rules and a structured query layer answer most questions
-exactly, and a small local model (Qwen3-4B through llama.cpp) only reads questions that the rules cannot place. Every
-answer starts with a "Reading: …" line that says what was computed and how.
+Numbers are computed by code, not by a language model. A small local model (Qwen3-4B through llama.cpp) is the
+dispatcher: commands, answers to the agent's own questions and exact data queries take a fast rule-based lane; every
+other question goes to the model, which either hands it to a tool (the rule-based routes) or answers in its own
+words — explanations, method comparisons, advice — grounded in the app's own notes, the selected file's outline and
+the last result. A line of a free answer that quotes a number not found in that context is dropped. Computed answers
+start with a "Reading: …" line that says what was computed and how.
 
 What it can do with an uploaded `.h5ad`:
 
@@ -51,6 +54,11 @@ On macOS you can double-click `启动 ZMAP 对话.command` ("start ZMAP dialog")
 `127.0.0.1`; every request carries a per-run session key.
 
 ## How a question is answered
+
+Fast lane (no model): answers to an open question (a confirmation, a menu choice, "save"), commands ("remove the
+batch effect", "plot the UMAP"), exact data queries, and follow-ups on the last result. Everything else goes to the
+dispatcher (`zmap_agent.py`): the model routes it to a tool or answers it. Without the model (`agent_engine: off`,
+or not installed) the rules below answer everything.
 
 ```
 question ─▶ 1. structured query layer (uploaded file)      zmap_lexicon.py, zmap_query.py
@@ -152,6 +160,7 @@ texts are in `ui_i18n.js`. (Code comments and some docstrings are in Chinese.)
 | `zmap_tools_python`, `doublet_rscript`, `scib_python`, `integrate_python` | cluster environments for zmap-tools / scanpy / harmonypy, scDblFinder, scib-metrics, Scanorama / scVI |
 | `annotate_partition` | SLURM partition ("" = default) |
 | `query_engine`, `router_engine`, `intent_engine` | `first` (default) or `off` for layers 1, 2–3 and 4 |
+| `agent_engine` | `first` (default): the local model dispatches questions and answers freely; `off`: rules only |
 | `log` | write questions to `logs/dialog_log.jsonl` (local only) |
 | `model_idle_seconds` | stop the local model after this many idle seconds |
 
@@ -178,6 +187,7 @@ development tool for a setup that has them. See `eval/README.md`.
 | `zmap_query.py`, `zmap_lexicon.py` | structured query layer |
 | `zmap_router.py` | ZMAP / cluster cues and decision table, data-source choice |
 | `zmap_segment.py`, `zmap_questions.py`, `zmap_topics.py`, `zmap_memory.py` | follow-ups, open questions, result context |
+| `zmap_agent.py` | the local model as dispatcher: tool or free answer, with the app's notes as reference |
 | `zmap_cards.py`, `zmap_intents.py`, `zmap_vector.py`, `zmap_parser.py`, `zmap_react_model.py`, `zmap_judge.py` | tool cards, vector matching, local model (llama-server), constrained parsing, grounded judgement |
 | `zmap_metadata.py`, `zmap_h5ad.py`, `zmap_availability.py`, `zmap_crosstab.py` | reading `.h5ad` files |
 | `zmap_embedding.py`, `zmap_harmony.py`, `zmap_assess.py`, `zmap_batch.py` | UMAP / PCA, batch correction (Harmony, Scanorama, scVI), batch assessment, scIB |

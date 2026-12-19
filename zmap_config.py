@@ -19,13 +19,14 @@ DEFAULTS = {
     "integrate_python": "/path/on/cluster/anaconda3/envs/integrate/bin/python",   # Scanorama and scVI
     "annotate_partition": "",                         # SLURM partition for ZMAP annotation ("" = default)
     "query_engine": "first",                          # off | first (the structured query layer answers file questions)
+    "agent_engine": "first",                          # off | first: the local model dispatches questions, answers freely
     "router_engine": "first",                         # off | first (ask whether a question means the upload or ZMAP)
     "intent_engine": "first",                         # off | first: vector matching over the tool cards where rules give up
     "log": True,                                      # write logs/dialog_log.jsonl
     "model_idle_seconds": 600,
 }
 CHOICES = {"query_engine": ("off", "first"), "router_engine": ("off", "first"),
-           "intent_engine": ("off", "first")}
+           "intent_engine": ("off", "first"), "agent_engine": ("off", "first")}
 
 
 def load():

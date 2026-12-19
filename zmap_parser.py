@@ -351,7 +351,7 @@ def local_decide():
 
 def in_process(gguf):
     """decide() on llama-cpp-python in this process; the model is loaded once."""
-    def decide(messages, schema_):
+    def decide(messages, schema_, max_tokens=220):
         global _LLAMA
         from llama_cpp import Llama
 
@@ -359,7 +359,7 @@ def in_process(gguf):
             _LLAMA = Llama(model_path=gguf, n_ctx=6144, n_threads=os.cpu_count() or 2, verbose=False)
         last = dict(messages[-1])
         last["content"] = last["content"] + " /no_think"
-        out = _LLAMA.create_chat_completion(messages=[*messages[:-1], last], temperature=0, max_tokens=220,
+        out = _LLAMA.create_chat_completion(messages=[*messages[:-1], last], temperature=0, max_tokens=max_tokens,
                                             response_format={"type": "json_object", "schema": schema_})
         text = out["choices"][0]["message"]["content"]
         return json.loads(re.sub(r"(?s)<think>.*?</think>", "", text).strip())

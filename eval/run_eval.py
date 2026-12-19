@@ -152,6 +152,8 @@ def classify(reply, events):
         return "ask.harmony"
     if routing.get("method") == "harmony_explain":
         return "harmony_explain"
+    if routing.get("method") == "agent":
+        return "agent.answer"
     if routing.get("method") == "embedding_question":
         return "ask.embedding"
     if routing.get("method") == "intent_question":
@@ -294,7 +296,7 @@ class Client:
             self.gene_context = dict(case["gene_context"])
 
     def post(self, path, payload):
-        connection = HTTPConnection("127.0.0.1", self.server.server_port, timeout=180)
+        connection = HTTPConnection("127.0.0.1", self.server.server_port, timeout=int(os.environ.get("ZMAP_EVAL_TIMEOUT", "180")))
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         connection.request("POST", path, body=body, headers={
             "X-ZMAP-Session": self.server.session_key, "X-ZMAP-Dialog": self.tab,

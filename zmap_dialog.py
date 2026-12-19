@@ -2720,6 +2720,49 @@ def step_segment(handler, ask):
     return False
 
 
+def step_agent(handler, ask, late=False):
+    """The local model as dispatcher (zmap_agent): a question that is not an answer to an open question, not a
+    command and not a data query goes to the model, which hands it to the rules (a tool) or answers it.
+
+    A follow-up on the last result is first answered from that result (step_follow_up, grounded); only what it
+    leaves comes back here (``late``)."""
+    from zmap_agent import asks_for_data, dispatch, enabled, is_question, reply, wants_advice
+    from zmap_topics import current as current_topic
+
+    if not enabled(CONFIG) or not is_question(ask.text) or ask.dialog.segment[0] == "answer":
+        return False
+    topic = current_topic(ask.dialog)
+    following = topic is not None and ask.dialog.segment[0] == "follow"
+    if following != late:
+        return False
+    if ask.upload and not wants_advice(ask.text):
+        layer = handler.try_query_layer(ask.text, ask.context)       # exact data questions: computed, no model
+        if layer is not None:
+            handler.send_json(200, layer)
+            return True
+    if ask.upload and asks_for_data(ask.text):
+        return False                      # a quantity: the rules and the model's query reading compute it
+    path = None
+    if ask.upload:
+        try:
+            path = current_upload(UPLOADS, "", ask.context)[0]
+        except (MetadataInput, OSError):
+            path = None
+    import zmap_parser
+
+    try:
+        with zmap_parser.local_decide() as decide:
+            route, value = dispatch(ask.text, path, topic, ask.dialog.recent, decide)
+    except Exception:  # noqa: BLE001 — the model is optional: the rules answer as before
+        return False
+    if getattr(handler, "ask_record", None) is not None:
+        handler.ask_record["agent"] = route or "nothing usable"
+    if route == "answer":
+        handler.send_json(200, reply(value))
+        return True
+    return False                          # a tool (or nothing usable): the rules take the message as it is
+
+
 def step_pending_intent(handler, ask):
     """The answer to 「你是想……吗？」 from vector matching."""
     return handler.answer_pending_intent(ask.tab_id, ask.raw, ask.context)
@@ -2971,10 +3014,12 @@ ASK_STEPS = (
     ("save", step_save),
     ("pending_intent", step_pending_intent),
     ("label_column", step_label_column),
+    ("agent", step_agent),
     ("scope", step_scope),
     ("help", step_help),
     ("batch_talk", step_batch_talk),
     ("follow_up", step_follow_up),
+    ("agent_follow_up", lambda handler, ask: step_agent(handler, ask, late=True)),
     ("thanks", step_thanks),
     ("file_lookup", step_file_lookup),
     ("harmony", step_harmony),

@@ -227,15 +227,17 @@ def local_model():
     with shared_server(MODEL, label="Plan B ", options=CHAT_OPTIONS) as (port, key, alias):
         deadline = time.monotonic() + 45
 
-        def decide(messages, schema):
+        def decide(messages, schema, max_tokens=280):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise LocalModelError(T("Plan B 已达到本次查询的时间上限。"))
             payload = {"model": alias, "messages": messages, "temperature": 0,
-                       "max_tokens": 280, "chat_template_kwargs": {"enable_thinking": False},
+                       "max_tokens": max_tokens, "chat_template_kwargs": {"enable_thinking": False},
                        "response_format": {"type": "json_schema", "schema": schema}}
             try:
-                reply = request_json(port, key, "/v1/chat/completions", min(18, remaining), payload)
+                # a free answer (zmap_agent) is longer than an action: more time for it
+                reply = request_json(port, key, "/v1/chat/completions", min(18 if max_tokens <= 300 else 40, remaining),
+                                     payload)
                 return json.loads(reply["choices"][0]["message"]["content"])
             except (OSError, HTTPException, ValueError, IndexError, KeyError, TypeError) as exc:
                 raise LocalModelError(T("Plan B 的本机模型没有返回可用的动作。")) from exc
