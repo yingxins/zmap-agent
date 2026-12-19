@@ -96,6 +96,7 @@ def check_tools(python, analysis="annotate", rscript=""):
              # scvi-tools and torch are only looked up here (importing them on the login node is slow)
              "scvi": "import importlib.metadata as m, importlib.util as u; "
                      "assert all(u.find_spec(p) for p in ('scvi', 'torch', 'scanpy', 'umap', 'skmisc')); "
+                     "assert tuple(map(int, m.version('scvi-tools').split('.')[:2])) >= (1, 2), 'scvi-tools too old'; "
                      "print(m.version('scvi-tools'), m.version('torch'), m.version('scanpy'))",
              # Checked without importing: scib-metrics pulls in JAX, whose jaxlib needs AVX, and the C4 login node
              # (where this check runs) has no AVX. The job itself runs on a compute node.
@@ -130,22 +131,21 @@ def check_tools(python, analysis="annotate", rscript=""):
     write_json(cache_path, cache)
 
 
+INSTALL_MARK = "[[integrate-env]]"      # the dialog turns this into a message in the user's language
+
+
 def integrate_install(program, missing):
-    """The one command that makes the environment for Scanorama and scVI (CPU-only torch keeps it small)."""
+    """The command that (re)makes the environment for Scanorama and scVI: Python 3.12 (newer scanpy and
+    scvi-tools than 3.11 gets), CPU-only torch to keep it small."""
     python = Path(program)
     env = python.parent.parent                                  # …/envs/<name>
+    conda = env.parent.parent / "bin" / "conda"
     pip = env / "bin" / "pip"
-    packages = f"{pip} install \"torch<2.10\" --index-url https://download.pytorch.org/whl/cpu && " \
-               f"{pip} install scvi-tools scanorama scanpy scikit-misc \"umap-learn<0.6\""
-    if missing:
-        conda = env.parent.parent / "bin" / "conda"
-        command = f"{conda} create -y -n {env.name} -c conda-forge python=3.11 && {packages}"
-        lead = f"C4 上还没有 Scanorama / scVI 的环境（{program}）。"
-    else:
-        command = packages
-        lead = f"{program} 里缺 Scanorama / scVI 需要的包。"
-    return (lead + "在终端运行下面这条命令装好（只需一次，约十分钟，不影响现有环境），装好后再说一次「去除批次效应」：\n"
-            f"ssh c4 '{command}'")
+    command = (("" if missing else f"{conda} env remove -y -n {env.name} && ")
+               + f"{conda} create -y -n {env.name} -c conda-forge python=3.12 && "
+               f"{pip} install \"torch<2.10\" --index-url https://download.pytorch.org/whl/cpu && "
+               f"{pip} install \"scvi-tools>=1.2\" \"scanpy>=1.12\" scanorama scikit-misc")
+    return INSTALL_MARK + json.dumps({"missing": missing, "program": program, "command": f"ssh c4 '{command}'"})
 
 
 def plan(args, code):
@@ -341,6 +341,24 @@ def compute_doublets(run_dir, record):
     rows = ["\t".join(row) for row in zip(*values)]
     (run_dir / "predictions.tsv.gz").write_bytes(gzip.compress(("\t".join(columns) + "\n" + "\n".join(rows) + "\n").encode()))
     write_json(run_dir / "result.json", {"state": "completed", "n_cells": len(rows), "methods_run": info})
+
+
+def sparse_compat():
+    """scipy's sparse *arrays* (csr_array, which newer anndata hands out) have no .getnnz(); older scanpy still calls
+    it (neighbours, gene filters). Give them one that counts stored entries, as the sparse matrices do."""
+    import numpy as np
+    import scipy.sparse as sp
+
+    def getnnz(self, axis=None):
+        if axis is None:
+            return self.nnz
+        other = self.tocsr() if axis in (1, -1) else self.tocsc()
+        return np.diff(other.indptr)
+
+    for kind in ("csr_array", "csc_array", "coo_array"):
+        cls = getattr(sp, kind, None)
+        if cls is not None and not hasattr(cls, "getnnz"):
+            cls.getnnz = getnnz
 
 
 def run_scanorama(basis, batches, h):
@@ -617,6 +635,7 @@ def compute_batch(run_dir, record):
 def compute(run_dir):
     """Inside the job: both baseline2 classifiers on the uploaded file, one TSV of per-cell predictions."""
     record = read_json(run_dir / "plan.json")
+    sparse_compat()
     if record.get("analysis") == "batch":
         return compute_batch(run_dir, record)
     if record.get("analysis") == "doublets":
@@ -730,7 +749,12 @@ def main():
         try:
             compute(args.compute)
         except Exception as exc:
-            write_json(args.compute / "failure.json", {"state": "blocked", "message": f"{type(exc).__name__}: {exc}"[-1500:]})
+            import traceback
+
+            frames = traceback.extract_tb(exc.__traceback__)[-3:]       # where it broke, for the bug report
+            where = " ← ".join(f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in reversed(frames))
+            write_json(args.compute / "failure.json", {"state": "blocked", "message": f"{type(exc).__name__}: {exc}"[-1200:],
+                                                       "where": where[-400:]})
             raise
         return
     try:

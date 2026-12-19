@@ -95,6 +95,36 @@ def describe(h, versions=True):
     return text
 
 
+EXPLAIN = re.compile(
+    r"区别|不同|差别|差异在哪|比较一下|对比|哪个好|哪种好|哪个更好|选哪个|怎么选|优缺点|是什么|什么意思|原理|解释|介绍|"
+    r"differen|differ\b|compare|comparison|versus|\bvs\.?\b|which (?:one|method|is better)|pros and cons|"
+    r"what(?:'s| is| are| does)|explain|how does|how do|tell me about")
+METHOD_NAMES = re.compile(r"(?<![a-z_])(?:harmony|scanorama|scvi)(?![a-z_])|三种方法|这几种方法|这几个方法|these (?:three )?methods")
+
+
+def explains_methods(text):
+    """「Harmony、Scanorama 和 scVI 有什么区别」: a question about the methods, not a request to run one."""
+    lower = normalized(text)
+    return bool(EXPLAIN.search(lower) and METHOD_NAMES.search(lower))
+
+
+def methods_comparison():
+    return "\n".join([
+        T("三种去批次方法的区别："),
+        T("· Harmony：在主成分（X_pca）上把细胞软聚类，再对每个聚类按批次做线性校正，反复迭代到各批次在每个聚类里混合。"
+          "快（几万个细胞一两分钟），参数少（主要调 theta）；批次差异比较简单、各批次细胞组成相近时效果好。"),
+        T("· Scanorama：在主成分上找不同批次之间互为近邻的细胞对，沿这些细胞对把批次逐个对齐（像拼接全景照片）。"
+          "不要求每个批次都有全部细胞类型，批次之间细胞组成差别大时比较稳；速度和 Harmony 相近。"),
+        T("· scVI：用原始计数训练一个变分自编码器（负二项分布），把批次当作协变量，得到不含批次影响的潜空间。"
+          "能处理非线性、很大的批次差异（比如不同平台），细胞越多越占优势；但需要原始计数，在 CPU 上训练要几十分钟，结果带一点随机性。"),
+        T("怎么选："),
+        T("· 先用 Harmony 看效果；"),
+        T("· 批次之间细胞类型组成不同，试 Scanorama；"),
+        T("· 批次是不同平台或技术，或者 Harmony 加大 theta 后仍然混不开，用 scVI。"),
+        T("三者都只校正嵌入，不改表达矩阵，差异表达仍用原始计数。几种结果可以存在同一个文件里，再说「评估批次效应」用 scIB 一起比较。"),
+    ])
+
+
 def stronger(h):
     """Parameter changes for a stronger correction next round: [(name, old, new, why)], most direct first."""
     method, value = method_of(h), lambda name: h.get(name, METHODS[method_of(h)]["params"][name]["default"])

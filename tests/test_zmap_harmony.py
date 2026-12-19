@@ -130,5 +130,37 @@ class PlanTests(unittest.TestCase):
         self.assertEqual((plan["harmony"]["method"], plan["harmony"]["theta"]), ("harmony", 4.0))
 
 
+class EnvironmentMessageTests(unittest.TestCase):
+    """C4's 「make the environment」 answer reaches the user in their language, with a command for Python 3.12."""
+
+    def test_install_message(self):
+        import zmap_annotate_c4 as c4
+        from zmap_dialog import c4_message
+        from zmap_i18n import set_language
+
+        text = c4.integrate_install("/c4/home/me/anaconda3/envs/integrate/bin/python", missing=True)
+        self.assertIn("python=3.12", text)
+        self.assertIn("scvi-tools>=1.2", text)
+        self.assertIn("还没有 Scanorama / scVI 的环境", c4_message(text))
+        set_language("en")
+        try:
+            shown = c4_message(c4.integrate_install("/c4/home/me/anaconda3/envs/integrate/bin/python", missing=False))
+        finally:
+            set_language("zh")
+        self.assertIn("remove it and make it again", shown)
+        self.assertIn("/c4/home/me/anaconda3/bin/conda env remove -y -n integrate", shown)
+
+    def test_sparse_arrays_get_getnnz(self):
+        import numpy as np
+        import scipy.sparse as sp
+
+        import zmap_annotate_c4 as c4
+
+        c4.sparse_compat()
+        matrix = sp.csr_array(np.array([[0, 1, 2], [0, 0, 3]]))
+        self.assertEqual(list(matrix.getnnz(axis=1)), [2, 1])
+        self.assertEqual(matrix.getnnz(), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

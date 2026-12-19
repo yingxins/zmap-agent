@@ -150,6 +150,8 @@ def classify(reply, events):
         return "ask.doublets"
     if routing.get("method") == "harmony_question":
         return "ask.harmony"
+    if routing.get("method") == "harmony_explain":
+        return "harmony_explain"
     if routing.get("method") == "embedding_question":
         return "ask.embedding"
     if routing.get("method") == "intent_question":

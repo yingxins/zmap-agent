@@ -913,7 +913,16 @@ class Dialog:
                 data = call_annotate(["--fetch", run_id], timeout=300)
             return self.embedding_reply(data, run_id)
         if run_id.startswith("emb-") and state == "blocked":
-            return {"message": T("PCA/UMAP 计算没有完成：{0}", data.get("message", "")), "data": data, "run_id": run_id}
+            correction = (data.get("embedding") or {}).get("harmony")
+            if correction:
+                from zmap_harmony import label_of
+
+                text = T("去批次（{0}）没有完成：{1}", label_of(correction), data.get("message", ""))
+            else:
+                text = T("PCA/UMAP 计算没有完成：{0}", data.get("message", ""))
+            if data.get("where"):
+                text += "\n" + T("出错位置：{0}", data["where"])
+            return {"message": text, "data": data, "run_id": run_id}
         if run_id.startswith("dbl-") and state == "completed":
             if "predictions_gzip_b64" not in data:
                 data = call_annotate(["--fetch", run_id], timeout=300)
@@ -1112,6 +1121,20 @@ def c4_json(argv, input_bytes=None):
     return c4_json_result(ssh_capture(argv, input_bytes))
 
 
+def c4_message(text):
+    """C4 speaks Chinese; the messages the user acts on are rewritten here in the reply language."""
+    mark = "[[integrate-env]]"
+    if text.startswith(mark):
+        try:
+            need = json.loads(text[len(mark):])
+        except json.JSONDecodeError:
+            return text
+        lead = (T("C4 上还没有 Scanorama / scVI 的环境（{0}）。", need["program"]) if need.get("missing") else
+                T("{0} 里的包不全或版本太旧（scVI 需要 scvi-tools 1.2 以上），最省事的是删掉重建。", need["program"]))
+        return lead + T("在终端运行下面这条命令（只需一次，约十分钟，不影响其他环境），装好后再说一次「去除批次效应」：") + "\n" + need["command"]
+    return text
+
+
 def c4_json_result(result):
     stdout = result.stdout.decode("utf-8", errors="replace")
     stderr = result.stderr.decode("utf-8", errors="replace")
@@ -1122,6 +1145,8 @@ def c4_json_result(result):
         raise C4Error(message[-1200:] or T("C4 返回的内容没有解析为运行记录。")) from exc
     if not isinstance(data, dict):
         raise C4Error(T("C4 返回的运行记录格式不符合预期。"))
+    if isinstance(data.get("message"), str):
+        data["message"] = c4_message(data["message"])
     if result.returncode and data.get("state") != "blocked":
         raise C4Error(str(data.get("message") or stderr.strip() or T("C4 命令失败。"))[-1200:])
     return data
@@ -1916,6 +1941,15 @@ class Handler(BaseHTTPRequestHandler):
                                  "routing": {"method": "harmony_question"}})
             return True
 
+        from zmap_harmony import explains_methods, label_of, methods_comparison
+
+        if explains_methods(text):                  # 「三种方法有什么区别」 is a question, not a run
+            message = methods_comparison()
+            if dialog.pending_harmony is not None:
+                message += "\n" + T("刚才 {0} 的参数确认还在：回复「确认」开始，或说「用 scVI」「用 Scanorama」换方法。",
+                                     label_of(dialog.pending_harmony[1]["harmony"]))
+            self.send_json(200, {"message": message, "local_metadata": True, "routing": {"method": "harmony_explain"}})
+            return True
         asking, dialog.pending_harmony = dialog.pending_harmony, None
         if asking is not None:                      # 「计算前请确认参数」
             context_then, plan = asking
@@ -1935,7 +1969,7 @@ class Handler(BaseHTTPRequestHandler):
                     pass
                 return ask(context_then, plan)
             if reply == "cancel":
-                self.send_json(200, {"message": T("好的，没有做 Harmony。"), "local_metadata": True,
+                self.send_json(200, {"message": T("好的，没有去批次。"), "local_metadata": True,
                                      "routing": {"method": "harmony_question"}})
                 return True
         if not wants_harmony(text):
