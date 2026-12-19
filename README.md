@@ -1,0 +1,187 @@
+# ZMAP Agent
+
+A local, bilingual (English / Chinese) chat interface for zebrafish single-cell data. Ask questions in plain
+language about the [ZMAP](https://zmap.pages.dev/) reference atlas, Zebrahub (P32), analysis workflows on an
+HPC cluster, and your own uploaded single-cell files (`.h5ad`).
+
+Numbers are computed by code, not by a language model: rules and a structured query layer answer most questions
+exactly, and a small local model (Qwen3-4B through llama.cpp) only reads questions that the rules cannot place. Every
+answer starts with a "Reading: …" line that says what was computed and how.
+
+What it can do with an uploaded `.h5ad`:
+
+- **Look things up**: columns, labels, genes, counts, summaries, cross-tabulations, "is there a UMAP / doublet
+  score / raw counts in this file?"
+- **Plot**: distributions with a draggable threshold (save a filtered copy), UMAP / PCA from `obsm`, gene panels
+  side by side with the ZMAP website's UMAP.
+- **Compute locally**: differential expression (Wilcoxon + BH), marker genes, comparison with ZMAP by cell type,
+  PCA permutation tests.
+- **Run jobs on the cluster** (each job shows a plan and waits for confirmation before anything is sent):
+  ZMAP cell-type / tissue / stage annotation and projection onto the ZMAP UMAP (zmap-tools), doublet detection
+  (Scrublet, scDblFinder), recomputing PCA / UMAP (scanpy, parameter grids side by side), batch-effect removal with
+  Harmony, and batch-effect evaluation with scIB metrics (scib-metrics).
+- **Explain and follow up**: "what does this metric mean?", "did the batch correction work?", "what should I do
+  next?" are answered from the computed evidence; the local model's judgement must only quote numbers that appear
+  in that evidence.
+
+Original files are never modified: every result is a new file, and computed results are only kept when you say
+"save". Uploaded files can be deleted from the list with ×.
+
+## Requirements
+
+- macOS or Linux with Python 3.10+ and `numpy`, `h5py`, `scipy` (anndata is not needed locally).
+- Optional, for questions the rules cannot answer: [llama.cpp](https://github.com/ggml-org/llama.cpp)'s
+  `llama-server` and two GGUF models in `.react_runtime/`:
+  `.react_runtime/bin/llama-server`, `Qwen3-4B-Q4_K_M.gguf`, `Qwen3-Embedding-0.6B-Q8_0.gguf`.
+  Without them the agent still answers everything the rules and the query layer cover.
+- Optional, for cluster jobs: an SSH host alias for the cluster in `~/.ssh/config`, SLURM, and on the cluster the
+  ZMAP registry plus Python environments with scanpy / zmap-tools, harmonypy, scib-metrics and an R with
+  scDblFinder. The cluster side (`zmap_annotate_c4.py`, `query_zmap_atlas.py`) is sent over SSH for each job; nothing
+  is deployed in advance.
+- The ZMAP reference tables (`registry/`) and the zmap-tools package are not part of this repository.
+
+## Start
+
+```bash
+cp config.example.json config.json      # then set the cluster host and paths
+python3 zmap_dialog.py                  # opens http://127.0.0.1:51601/
+```
+
+On macOS you can double-click `启动 ZMAP 对话.command` ("start ZMAP dialog"). The page talks only to
+`127.0.0.1`; every request carries a per-run session key.
+
+## How a question is answered
+
+```
+question ─▶ 1. structured query layer (uploaded file)      zmap_lexicon.py, zmap_query.py
+               recognises the parts of the question from the file's own column names, labels and genes,
+               builds a query (table, operation, filters, grouping) and computes it exactly.
+               Incomplete or ambiguous → no guess, next layer.
+         ─▶ 2. data source                                zmap_router.decide_source
+               the uploaded file or ZMAP, decided from evidence (real column names / labels in the file,
+               "this file", "ZMAP" / "zebrahub"); asks once when it cannot tell.
+         ─▶ 3. rules and decision table                   zmap_metadata.py, zmap_router.py, zmap_dialog.py
+               fixed question forms for uploads; ZMAP website / P32 / cluster jobs via cue words and a
+               (source, task) → workflow table; conflicting cues lead to a question, not a guess.
+         ─▶ 4. vector matching over tool cards → 5. constrained parsing by the local model
+                                                          zmap_intents.py, zmap_cards.py, zmap_parser.py
+```
+
+All decisions are based on recognised cues (file columns and labels, concept words, counts / lists / statistics,
+tasks and sources, stages and cell types), and the cue vocabularies are bilingual. Unrecognised words do not take
+part; if nothing but a gene is recognised, the agent asks what you want.
+
+Each step of a conversation is one entry in `zmap_dialog.ASK_STEPS`. Follow-up questions are recognised by
+`zmap_segment.py` (answer to the open question / follow-up / new question), open questions by
+`zmap_questions.py`, and the context of the last result by `zmap_topics.py`.
+
+## Features in more detail
+
+### Distributions and threshold filtering
+
+"distribution of total_counts", "boxplot of n_genes by condition", "n_genes in the RA group". The red line is a
+draggable threshold; the page shows how many cells are kept. "Save with this threshold" recomputes on the server and
+writes a new file (e.g. `…__n_genes_ge_800.h5ad`) with X, layers, obs, var, obsm, varm, obsp, varp and raw sliced the
+same way anndata would (checked against anndata in `tests/test_zmap_filter.py`); each filter is appended to
+`uns['zmap_filter_history']`.
+
+### UMAP / PCA
+
+"plot X_umap", "plot the PCA coloured by condition", "PC3 vs PC4", "draw cdx4 on the UMAP". Colours: a named obs
+column or gene (log1p), otherwise the file's cell-type / cluster column; up to 8 colourings can be switched above the
+plot. More than 150,000 cells are subsampled.
+
+"recompute the PCA and UMAP" asks for the parameters first (knn, n_pcs, min_dist, n_top_genes, n_comps); several
+values run every combination (up to 9) and are shown side by side. Keys carry the parameters that differ
+(`X_umap_nn10_md0p1`); existing keys are kept (`X_pca_new`).
+
+### Batch effects
+
+- **Evaluate**: "evaluate the batch effect" offers scIB metrics (iLISI, kBET, PCR, graph connectivity, bio
+  conservation, …). Only the embeddings already in the file are scored; the file's uncorrected `X_pca` is the
+  reference for PCR comparison.
+- **Remove**: "remove the batch effect" runs Harmony (harmonypy) from the file's existing `X_pca` after you confirm
+  the batch column and theta / lambda / sigma / max_iter. Results are saved under names that carry the parameters
+  (`X_pca_harmony_theta2_lambda1`, `X_umap_harmony_theta2_lambda1`), so several rounds sit side by side and can be
+  evaluated together. The reply shows the UMAP before and after, a quick kNN batch-mixing / cell-type-purity check,
+  and warnings when the batch column coincides with a platform or a biological condition.
+- **Next steps**: after an evaluation, "what should I do next?" says which Harmony parameter to change for the next
+  round (or that it is over-corrected, or done).
+
+### ZMAP annotation and projection (cluster, zmap-tools)
+
+"annotate my data with ZMAP": the file's sha256 names the job, so the same file is never computed twice. After you
+confirm, the file is uploaded only if the cluster does not have it yet, and a SLURM job runs zmap-tools'
+`predict_baseline2` for cell type and tissue (plus developmental time and stage). Predictions go into a new
+`…__ZMAP_annotated.h5ad` (`ZMAP_CellType_predicted`, `…_prob`, `ZMAP_Tissue_predicted`, `ZMAP_stage_predicted`, …).
+"project my data onto ZMAP" also computes coordinates on the ZMAP UMAP (`obsm['X_umap_zmap']`) and overlays them
+on reference cells. The prediction-probability threshold can be dragged and the cells below it greyed out.
+
+### Doublets (cluster)
+
+"calculate the doublet score": Scrublet, scDblFinder or both, per sample, on raw counts. Results in a new
+`…__doublets.h5ad`, with distributions, a two-method comparison (2×2 table, Spearman) and per-sample rates.
+
+### Differential expression and comparison with ZMAP (local)
+
+"differential expression of RA vs WT", "marker genes for each cluster", "compare cdx4 between my data and ZMAP".
+Two-sided Wilcoxon rank-sum with tie correction and Benjamini–Hochberg FDR (checked against
+`scipy.stats.mannwhitneyu`); log2FC as in scanpy; full tables saved as CSV in `exports/`.
+
+## Languages
+
+Answers follow the language of the question. Reply templates are written as `T("共 {0} 个{1}", n, unit)` with the
+Chinese text as the key and the English in `i18n/en.json`; `python3 i18n/extract.py` lists untranslated texts and
+`tests/test_zmap_i18n.py` fails on missing translations, mismatched placeholders or Chinese left in English. Page
+texts are in `ui_i18n.js`. (Code comments and some docstrings are in Chinese.)
+
+## Settings
+
+`config.json` (copy from `config.example.json`); environment variables `ZMAP_<KEY>` override it:
+
+| key | meaning |
+|---|---|
+| `port` | local port (51601) |
+| `registry_dir` | ZMAP gene and cell-type tables (`registry/derived/…`) |
+| `c4_host`, `c4_dir`, `remote_python` | cluster SSH alias, job folder, Python on the cluster |
+| `zmap_tools_python`, `doublet_rscript`, `scib_python` | cluster environments for zmap-tools / scanpy / harmonypy, scDblFinder, scib-metrics |
+| `annotate_partition` | SLURM partition ("" = default) |
+| `query_engine`, `router_engine`, `intent_engine` | `first` (default) or `off` for layers 1, 2–3 and 4 |
+| `log` | write questions to `logs/dialog_log.jsonl` (local only) |
+| `model_idle_seconds` | stop the local model after this many idle seconds |
+
+## Tests and evaluation
+
+```bash
+python3 -m unittest discover -s tests -t .     # unit tests
+python3 eval/run_eval.py                       # routing / answer evaluation, offline, seconds
+python3 eval/run_eval.py --live                # with the local model
+python3 eval/run_eval.py --lang en             # English answers must contain no Chinese
+python3 eval/run_eval.py --baseline eval/results/baseline-offline.jsonl   # what got better or worse
+```
+
+The unit tests run without any data (tests that need the uploaded datasets are skipped). Most evaluation cases need
+the ZMAP registry tables and uploaded datasets that are not in this repository, so the evaluation is mainly a
+development tool for a setup that has them. See `eval/README.md`.
+
+## Layout
+
+| path | contents |
+|---|---|
+| `zmap_dialog.py` | local web server and conversation steps |
+| `index.html`, `visualizations.js`, `visualizations.css`, `ui_i18n.js` | the page |
+| `zmap_query.py`, `zmap_lexicon.py` | structured query layer |
+| `zmap_router.py` | ZMAP / cluster cues and decision table, data-source choice |
+| `zmap_segment.py`, `zmap_questions.py`, `zmap_topics.py`, `zmap_memory.py` | follow-ups, open questions, result context |
+| `zmap_cards.py`, `zmap_intents.py`, `zmap_vector.py`, `zmap_parser.py`, `zmap_react_model.py`, `zmap_judge.py` | tool cards, vector matching, local model (llama-server), constrained parsing, grounded judgement |
+| `zmap_metadata.py`, `zmap_h5ad.py`, `zmap_availability.py`, `zmap_crosstab.py` | reading `.h5ad` files |
+| `zmap_embedding.py`, `zmap_harmony.py`, `zmap_assess.py`, `zmap_batch.py` | UMAP / PCA, Harmony, batch assessment, scIB |
+| `zmap_annotate.py`, `zmap_annotate_c4.py`, `zmap_doublets.py`, `zmap_threshold.py` | cluster jobs (local side and cluster side) |
+| `zmap_analysis.py`, `zmap_markers.py`, `zmap_pca_test.py`, `zmap_filter.py`, `zmap_gene_panels.py` | local analyses |
+| `zmap_portal.py`, `query_*.py` | ZMAP website, cluster and P32 queries |
+| `zmap_i18n.py`, `i18n/` | translations |
+| `tests/`, `eval/` | unit tests, evaluation sets |
+
+## License
+
+MIT — see `LICENSE`.

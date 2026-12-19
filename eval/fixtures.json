@@ -1,0 +1,26 @@
+{
+ "merfish": {
+  "upload_id": "e0000000000000000000000000000002",
+  "path": "uploads/12edaeb02f0fd145be328916819d1748/ZMAP_time_group_id_12_merfish_overlap_subset_raw_nolog.h5ad"
+ },
+ "haley": {
+  "upload_id": "e0000000000000000000000000000001",
+  "path": "uploads/23f6a27d88e38106152e147c370c5d7d/Haley_14hpf_10pct.h5ad"
+ },
+ "annotated": {
+  "upload_id": "e0000000000000000000000000000003",
+  "path": "uploads/b76e13dea33767fd768a4ad2b4b9656b/Haley_14hpf_10pct__ZMAP_annotated.h5ad"
+ },
+ "nolabel": {
+  "upload_id": "e0000000000000000000000000000004",
+  "path": "eval/fixtures/nolabel.h5ad"
+ },
+ "merfish_emb": {
+  "upload_id": "e0000000000000000000000000000005",
+  "path": "uploads/d73c80e25c5e6b2c7d302fdc5009023a/ZMAP_time_group_id_12_merfish_overlap_subset_raw_nolog__embedding.h5ad"
+ },
+ "merfish_harmony": {
+  "upload_id": "e0000000000000000000000000000006",
+  "path": "uploads/4d90cbd1992223be10f130837beeae99/ZMAP_time_group_id_12_merfish_overlap_subset_raw_nolog__embedding__embedding.h5ad"
+ }
+}

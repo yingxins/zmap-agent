@@ -1,0 +1,29 @@
+// 第二套考试题：修完第一套之后新写的，用来检查修复是否只对第一套有效。答案用 anndata 独立核对。
+{"id":"R1","tags":["facts"],"upload":"haley","text":"WT 组里的 neural_crest 细胞有几个","expect":{"route":["query.*","metadata.*"],"contains":["12"]}}
+{"id":"R2","tags":["facts"],"upload":"haley","text":"midbrain 一共多少细胞","expect":{"route":["query.*","metadata.*"],"contains":["96"]}}
+{"id":"R3","tags":["facts"],"upload":"haley","text":"各个样本 pct_counts_mt 的平均值","expect":{"route":["query.*","metadata.*"],"contains":["0.2616"]}}
+{"id":"R4","tags":["facts"],"upload":"haley","text":"WT 里 n_genes 最大是多少","expect":{"route":["query.*","metadata.*"],"contains":["4,504"]}}
+{"id":"R5","tags":["facts"],"upload":"haley","text":"total counts 的平均值是多少","expect":{"route":["query.*","metadata.*"],"contains":["3,113"]}}
+{"id":"R6","tags":["facts"],"upload":"haley","text":"线粒体比例大于 0.4 的细胞有多少","expect":{"route":["query.*","metadata.*"],"contains":["67"]}}
+{"id":"R7","tags":["facts","english"],"upload":"haley","text":"how many WT cells are flagged as doublets","expect":{"route":["query.*","metadata.*"],"contains":["20"]}}
+{"id":"R8","tags":["facts","english"],"upload":"haley","text":"How many cells and genes does this file have?","expect":{"route":["query.*","metadata.*"],"contains":["838","27,765"]}}
+{"id":"R9","tags":["facts"],"upload":"haley","text":"tbx6 有多少细胞检出","expect":{"route":["query.*","metadata.*"],"contains":["58"]}}
+{"id":"R10","tags":["facts","english"],"upload":"haley","text":"how many cells express myod1?","expect":{"route":["query.*","metadata.*"],"contains":["21"]}}
+{"id":"R11","tags":["facts"],"upload":"haley","text":"有多少个线粒体基因","expect":{"route":["query.*","metadata.*"],"contains":["12"]}}
+{"id":"R12","tags":["facts","english"],"upload":"haley","text":"what share of cells come from RA?","expect":{"route":["query.*","metadata.*"],"contains":["413"]}}
+{"id":"S1","tags":["annotated"],"upload":"annotated","turns":[{"text":"有多少细胞是 unassigned","expect":{"route":"query.which_column","contains":["ZMAP_CellType_predicted","ZMAP_Tissue_predicted"]}},{"text":"1","expect":{"route":["query.*","metadata.*"],"contains":["348"]}}],"note":"unassigned 在细胞类型和组织两列里都有：先问是哪一列"}
+{"id":"S2","tags":["annotated"],"upload":"annotated","text":"ZMAP 预测的组织里最多的是哪个","expect":{"route":["query.*","metadata.*"],"contains":["epidermis"]}}
+{"id":"S3","tags":["annotated"],"upload":"annotated","text":"预测的发育时间中位数","expect":{"route":["query.*","metadata.*"],"contains":["14"]}}
+{"id":"S4","tags":["annotated"],"upload":"annotated","text":"预测概率低于 0.5 的细胞有多少","expect":{"route":["query.*","metadata.*"],"contains":["109"]}}
+{"id":"S5","tags":["annotated","english"],"upload":"annotated","text":"how many cells received a ZMAP tissue label?","expect":{"route":["query.*","metadata.*"],"contains":["542"]}}
+{"id":"S6","tags":["annotated","plot"],"upload":"annotated","text":"show the projected cells on the ZMAP umap","expect":{"route":"query.embedding","contains":["X_umap_zmap"]}}
+{"id":"S7","tags":["annotated"],"upload":"annotated","text":"PSM 在 ZMAP 里被注释成了什么","expect":{"route":["query.celltype_crosstab","query.*","metadata.*"],"contains":["tailbud"]}}
+{"id":"S8","tags":["annotated"],"upload":"annotated","text":"把概率阈值改成 0.9 看看保留多少","expect":{"route":["query.annotation_threshold","query.count"],"contains_any":["360","0.9"]}}
+{"id":"P1","tags":["pca"],"upload":"haley","text":"每个主成分的方差贡献是多少","expect":{"route":"query.embedding","contains":["PC1 2.0%"]}}
+{"id":"P2","tags":["pca","plot"],"upload":"haley","turns":[{"text":"画 PC2 对 PC5","expect":{"route":"ask.embedding","contains":["X_pca"]}},{"text":"1","expect":{"route":"query.embedding","contains":["第 2 和第 5 维"]}}]}
+{"id":"P3","tags":["pca","english"],"upload":"haley","text":"用 parallel analysis 看看保留几个 PC","expect":{"route":"query.pca_permutation"}}
+{"id":"K1","tags":["c4"],"upload":"haley","text":"帮我检测一下双细胞","expect":{"route":["ask.doublets","c4.doublets"]}}
+{"id":"K2","tags":["facts","english","guard"],"upload":"haley","text":"what percent of cells are doublets in this file","expect":{"route":["query.*","metadata.*"],"contains":["36"]}}
+{"id":"K3","tags":["c4"],"upload":"annotated","text":"再映射一次 ZMAP","expect":{"route":["c4.project","ask.*"]}}
+{"id":"H1","tags":["guard"],"upload":"haley","text":"好的","expect":{"route":["chitchat","help","none","ask.*","query.*","metadata.*"]}}
+{"id":"H2","tags":["guard","english"],"upload":"haley","text":"hello","expect":{"route":["help","chitchat","none","ask.*"]}}

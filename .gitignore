@@ -1,0 +1,22 @@
+# Local models and data: large or personal, never in git
+.react_runtime/
+uploads/
+cache/
+registry/
+logs/
+*.h5ad
+*_zmap_explorer.html
+
+# Local settings (cluster paths): copy config.example.json to config.json
+config.json
+
+# Evaluation results: only the baseline is kept
+eval/results/*
+!eval/results/baseline-*.jsonl
+
+# Python / OS
+__pycache__/
+*.pyc
+.DS_Store
+exports/
+tools/*.txt

@@ -1,0 +1,852 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="zmap-session" content="ZMAP_SESSION_PLACEHOLDER">
+<title>ZMAP 对话</title>
+<link rel="stylesheet" href="/visualizations.css">
+<style>
+:root { color-scheme: light; --ink:#142d37; --quiet:#475d68; --line:#d2dee0; --accent:#176453; --wash:#eaf5f0; }
+* { box-sizing:border-box; }
+body { margin:0; background:#f5f8f8; color:var(--ink); font:16px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif; }
+main { max-width:800px; margin:48px auto; padding:0 24px; }
+header { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; margin-bottom:24px; }
+h1 { margin:0; font-size:36px; line-height:1.2; letter-spacing:-.045em; }
+p { margin:8px 0 0; }
+header p,.hint,.caption { color:var(--quiet); }
+section,form { border:1px solid var(--line); border-radius:16px; background:white; padding:20px; }
+#conversation:empty { display:none; }
+#conversation { margin:0 0 18px; display:grid; gap:16px; max-height:55vh; overflow:auto; }
+.message { margin:0; border-radius:10px; padding:12px 14px; overflow-wrap:anywhere; }
+.user { background:var(--wash); justify-self:end; max-width:90%; }
+.agent { background:#f0f5f7; }
+.error { background:#fbefeb; color:#803a2a; }
+.summary { margin:0; white-space:pre-wrap; }
+.formatted { white-space:normal; line-height:1.55; }
+.formatted p { margin:0 0 6px; white-space:pre-wrap; }
+.formatted .lead { font-weight:600; }
+.formatted h4 { margin:12px 0 4px; font-size:14px; font-weight:700; color:var(--ink); }
+.formatted h4:first-child { margin-top:0; }
+.formatted ul,.formatted ol { margin:0 0 6px; padding-left:1.3em; }
+.formatted li { margin:3px 0; }
+.formatted li ol { margin:4px 0 2px; }
+.formatted .label { font-weight:650; }
+.formatted .source { color:var(--quiet); font-size:12px; margin-top:8px; }
+.table-wrap { overflow:auto; margin-top:10px; }
+table { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+th,td { padding:6px 10px; text-align:right; white-space:nowrap; border-bottom:1px solid #dce8eb; }
+th:first-child,td:first-child { text-align:left; }
+th { color:var(--quiet); font-weight:650; }
+.dataset-summary th:last-child,.dataset-summary td:last-child { text-align:left; white-space:normal; }
+.metadata-summary th:last-child,.metadata-summary td:last-child { text-align:left; white-space:normal; }
+.dataset-summary a,.metadata-summary a,#saved-files a { color:var(--accent); text-underline-offset:.18em; }
+#saved-files { display:grid; gap:6px; margin-top:8px; overflow-wrap:anywhere; }
+.file-row { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+.file-delete { flex-shrink:0; padding:0 8px; line-height:1.6; font-size:15px; color:var(--quiet); border-color:transparent; background:transparent; }
+.file-delete:hover { color:#803a2a; background:#fbefeb; border-color:#e7c7bd; }
+#dataset-preview { width:min(1100px,calc(100vw - 28px)); max-height:calc(100vh - 28px); padding:20px; border:1px solid var(--line); border-radius:16px; color:var(--ink); background:white; box-shadow:0 18px 60px #142d3740; }
+#dataset-preview::backdrop { background:#142d3766; }
+#dataset-preview header { margin:0 0 12px; }
+#dataset-preview h2 { margin:0; font-size:22px; overflow-wrap:anywhere; }
+#dataset-preview header p { overflow-wrap:anywhere; }
+#dataset-preview button { flex-shrink:0; }
+#dataset-preview button:disabled { cursor:default; }
+.dataset-table { max-height:56vh; border:1px solid var(--line); border-radius:8px; }
+.dataset-table table { border-collapse:separate; border-spacing:0; }
+.dataset-table th,.dataset-table td { text-align:left; max-width:18rem; overflow:hidden; text-overflow:ellipsis; }
+.dataset-table th { position:sticky; top:0; background:#eef5f4; z-index:2; }
+.dataset-table td:first-child { position:sticky; left:0; z-index:1; background:#f6faf9; }
+.dataset-table th:first-child { left:0; z-index:3; }
+#preview-controls { margin-top:14px; }
+#preview-column-controls { display:flex; flex-wrap:wrap; gap:8px; }
+details { margin-top:10px; }
+summary { color:var(--accent); cursor:pointer; font-size:14px; }
+pre { color:var(--ink); font-size:12px; white-space:pre-wrap; max-height:34vh; overflow:auto; }
+label { font-weight:650; display:block; margin-bottom:8px; }
+textarea { font:inherit; color:inherit; width:100%; min-height:78px; padding:12px; resize:vertical; border:1px solid #aec2c6; border-radius:10px; background:#fdfefe; }
+textarea:focus { outline:2px solid #428c79; outline-offset:1px; }
+.row { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; align-items:center; }
+button { font:inherit; padding:8px 13px; border:1px solid #b9cccf; border-radius:8px; background:#fff; color:var(--ink); cursor:pointer; }
+button:hover { background:#eaf5f0; }
+button:disabled { cursor:wait; opacity:.55; }
+.primary { background:var(--accent); color:white; border-color:var(--accent); font-weight:650; }
+.primary:hover { background:#125345; }
+.example { font-size:13px; background:#f3f8f8; padding:5px 9px; }
+.hint,.caption { font-size:13px; }
+.hint a { color:var(--accent); }
+.entry-link { display:inline-block; margin-top:16px; padding:8px 13px; border-radius:8px; text-decoration:none; }
+.caption { margin-left:auto; }
+[hidden] { display:none !important; }
+/* The dialogue fills the window: the conversation takes all the height between the header and the composer,
+   and the full width, so side-by-side plots have room. */
+#dialog { max-width:none; margin:0; height:100vh; height:100dvh; display:flex; flex-direction:column; gap:12px;
+  padding:14px max(16px,2vw) 16px; }
+#dialog header { margin:0; align-items:center; }
+#dialog h1 { font-size:24px; }
+#dialog header p { margin-top:2px; font-size:14px; }
+#dialog #conversation { flex:1 1 auto; min-height:0; max-height:none; margin:0; }
+#dialog #conversation:empty { display:grid; }
+#dialog #conversation:empty::before { content:attr(data-empty); color:var(--quiet); font-size:14px; align-self:center; justify-self:center; }
+#dialog .user { max-width:min(70%,900px); }
+#dialog form { flex:0 0 auto; padding:10px 14px; display:grid; gap:6px 12px; align-items:start;
+  grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"prompt actions" "examples examples" "dictation dictation" "context saved"; }
+#dialog .prompt-label { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+#dialog textarea { grid-area:prompt; min-height:46px; height:46px; }
+#dialog .actions { grid-area:actions; margin:0; }
+#dialog .examples { grid-area:examples; margin:0; }
+#dialog .dictation { grid-area:dictation; margin:0; font-size:12px; }
+#dialog #dataset-context { grid-area:context; margin:0; align-self:center; }
+.dataset-clear { border:1px solid #c9d4d7; background:#fff; color:#345; border-radius:999px; width:22px; height:22px; padding:0; line-height:18px; cursor:pointer; font-size:14px; }
+.dataset-clear:hover { background:#eef3f2; }
+#dialog #saved-data { grid-area:saved; margin:0; justify-self:end; }
+/* Open, the list takes a full-width row of its own below the context line (it used to share that row and the
+   two texts were drawn on top of each other). */
+#dialog #saved-data[open] { grid-area:auto / 1 / auto / -1; justify-self:stretch; }
+@media (min-width:1100px) {
+  #dialog form { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"prompt actions" "examples dictation" "context saved"; }
+  #dialog .dictation { justify-self:end; align-self:center; }
+}
+@media (max-width:500px) {
+  main { margin:28px auto; padding:0 14px; }
+  #dialog { margin:0; padding:10px 12px; }
+  #dialog form { grid-template-columns:minmax(0,1fr); grid-template-areas:"prompt" "actions" "examples" "context" "saved"; }
+  #dialog .dictation { display:none; }
+  #dialog #saved-data { justify-self:start; }
+  h1 { font-size:29px; }
+  .caption { margin-left:0; }
+}
+</style>
+</head>
+<body>
+<main id="file-entry">
+  <section>
+    <h1>打开 ZMAP 对话</h1>
+    <p>对话由本机 ZMAP 服务提供。</p>
+    <a class="entry-link primary" href="http://127.0.0.1:51601/">打开本机对话</a>
+    <p class="hint">如果本机服务还未启动，请在 Finder 里双击「启动 ZMAP 对话.command」。启动窗口会自动打开对话。</p>
+  </section>
+</main>
+<main id="dialog" hidden>
+  <header>
+    <div>
+      <h1>ZMAP 对话</h1>
+      <p>查 ZMAP 基因表达、看 UMAP，或发起 RNA–ATAC 分析。</p>
+    </div>
+    <button id="language" type="button" data-i18n-skip></button>
+  </header>
+  <section id="conversation" aria-label="对话" aria-live="polite" data-empty="选中一份上传数据，或直接提问。"></section>
+  <form id="chat">
+    <label for="prompt" class="prompt-label">你想做什么分析？</label>
+    <textarea id="prompt" placeholder="cdx4 在 ZMAP 参考图谱中哪里表达？" autofocus></textarea>
+    <div class="row examples">
+      <button class="example" type="button" data-example="cdx4 在 ZMAP 参考图谱中哪里表达？">ZMAP 表达分布</button>
+      <button class="example" type="button" data-example="画 cdx4 的 ZMAP UMAP">cdx4 UMAP</button>
+      <button class="example" type="button" data-example="看 elavl3 在神经嵴的轨迹">elavl3 轨迹</button>
+      <button class="example" type="button" data-example="做 sox19a 在神经嵴的基因报告">sox19a 报告</button>
+    </div>
+    <p class="hint dictation">可以在输入框里按 Mac 的麦克风键或<a href="https://support.apple.com/en-gb/guide/mac-help/mh40584/mac" target="_blank" rel="noopener noreferrer">听写快捷键</a>，用说的输入需求。</p>
+    <div class="row actions">
+      <button class="primary" id="ask" type="submit">发送</button>
+      <button id="upload" type="button" title="支持 .h5ad、.rds 和 .rds.gz">上传数据</button>
+      <input id="dataset-file" type="file" accept=".h5ad,.rds,.rds.gz" aria-label="选择数据文件" hidden>
+      <button id="run" type="button" hidden>运行此计划</button>
+      <button id="status" type="button" hidden>查状态</button>
+      <button id="result" type="button" hidden>取结果</button>
+      <span id="activity" class="caption" role="status"></span>
+    </div>
+    <p id="dataset-context" class="hint" hidden></p>
+    <details id="saved-data">
+      <summary>已上传的数据</summary>
+      <div id="saved-files" class="hint"></div>
+    </details>
+  </form>
+</main>
+<dialog id="dataset-preview" aria-labelledby="preview-title">
+  <header>
+    <div>
+      <h2 id="preview-title"></h2>
+      <p id="preview-file" class="hint"></p>
+    </div>
+    <button id="preview-close" type="button" autofocus>关闭</button>
+  </header>
+  <p id="preview-status" class="hint" role="status"></p>
+  <div id="preview-content"></div>
+  <div id="preview-controls" class="row" hidden>
+    <button id="preview-row-prev" type="button">上一页</button>
+    <button id="preview-row-next" type="button">下一页</button>
+    <div id="preview-column-controls" hidden>
+      <button id="preview-column-prev" type="button">上一组列</button>
+      <button id="preview-column-next" type="button">下一组列</button>
+    </div>
+  </div>
+</dialog>
+<script src="/ui_i18n.js"></script>
+<script src="/visualizations.js"></script>
+<script>
+const t = ZmapLang.t;
+let token = document.querySelector('meta[name="zmap-session"]').content;
+const dialogId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+const conversation = document.getElementById("conversation");
+const promptField = document.getElementById("prompt");
+const activity = document.getElementById("activity");
+const run = document.getElementById("run");
+const status = document.getElementById("status");
+const resultButton = document.getElementById("result");
+const uploadButton = document.getElementById("upload");
+const datasetFile = document.getElementById("dataset-file");
+const savedData = document.getElementById("saved-data");
+const savedFiles = document.getElementById("saved-files");
+const datasetLabel = document.getElementById("dataset-context");
+const uploadMessages = new Map();
+const previewDialog = document.getElementById("dataset-preview");
+const previewStatus = document.getElementById("preview-status");
+const previewContent = document.getElementById("preview-content");
+const previewControls = document.getElementById("preview-controls");
+const previewColumnControls = document.getElementById("preview-column-controls");
+const previewRowPrev = document.getElementById("preview-row-prev");
+const previewRowNext = document.getElementById("preview-row-next");
+const previewColumnPrev = document.getElementById("preview-column-prev");
+const previewColumnNext = document.getElementById("preview-column-next");
+let previewState;
+let datasetContext;
+let geneContext;
+let submitToken = "";
+let busy = false;
+let uploading = false;
+let resultPoll;
+let pendingRun;
+let submittingRun;   // a C4 submission running in the background (the page checks /status until it is done)
+let submitPoll;
+
+function selectDataset(file, table, column, gene) {
+  const previous = datasetContext?.upload_id === file.upload_id ? datasetContext : {};
+  datasetContext = {
+    upload_id: file.upload_id, name: file.name,
+    table: table ?? previous.table, column: table ? column : previous.column, gene: gene === undefined ? previous.gene : gene,
+    gene_set: table ? file.gene_set : previous.gene_set,
+    // the UMAP just drawn (obsm key), so 「cdx4 呢」 colours that UMAP; any other reply about this file clears it
+    embedding: file.embedding !== undefined ? file.embedding : (table ? undefined : previous.embedding)
+  };
+  const scope = Array.isArray(datasetContext.gene_set) ? datasetContext.gene_set.map(key => key.toUpperCase()).join(" ∩ ") : "";
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "dataset-clear";
+  clear.textContent = "×";
+  clear.title = t("取消选择，回答不再针对这份文件");
+  clear.setAttribute("aria-label", clear.title);
+  clear.addEventListener("click", clearDataset);
+  datasetLabel.replaceChildren(
+    document.createTextNode([t("已选上传文件 {0}", file.name), datasetContext.table, scope].filter(Boolean).join(" · ") + " "), clear);
+  datasetLabel.hidden = false;
+  if (file.name.toLowerCase().endsWith(".h5ad")) promptField.placeholder = t("例如，obs 有哪些物种？cdx4 在 ZMAP 参考图谱中哪里表达？");
+  try { sessionStorage.setItem("zmap-dataset-context", JSON.stringify(datasetContext)); } catch {}
+}
+
+function clearDataset() {
+  datasetContext = undefined;
+  datasetLabel.replaceChildren();
+  datasetLabel.hidden = true;
+  try { sessionStorage.removeItem("zmap-dataset-context"); } catch {}
+}
+
+function datasetLink(record, part) {
+  const link = document.createElement("a");
+  link.href = "#dataset-preview";
+  link.setAttribute("aria-haspopup", "dialog");
+  link.textContent = part.label;
+  link.addEventListener("click", event => {
+    event.preventDefault();
+    openDatasetPreview(record, part.view, part.page);
+  });
+  return link;
+}
+
+function resultTable(record) {
+  const wrap = document.createElement("div");
+  wrap.className = "table-wrap";
+  if (record.kind === "dataset_summary") wrap.classList.add("dataset-summary");
+  if (record.kind === "metadata_summary") wrap.classList.add("metadata-summary");
+  if (record.kind === "dataset_table") {
+    wrap.classList.add("dataset-table");
+    wrap.tabIndex = 0;
+    wrap.setAttribute("aria-label", t("数据表格"));
+  }
+  const table = document.createElement("table");
+  const head = table.createTHead().insertRow();
+  for (const label of record.headings) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = label;
+    head.appendChild(cell);
+  }
+  const body = table.createTBody();
+  for (const values of record.rows) {
+    const row = body.insertRow();
+    for (const value of values) {
+      const cell = row.insertCell();
+      if (record.kind === "dataset_summary" || record.kind === "metadata_summary") {
+        const parts = Array.isArray(value) ? value : [value];
+        parts.forEach((part, index) => {
+          if (index) cell.append("、");
+          if (!part?.view) {
+            cell.append(part);
+            return;
+          }
+          cell.append(datasetLink(record, part));
+        });
+      } else {
+        cell.textContent = value;
+        if (record.kind === "dataset_table" && String(value).length > 24) cell.title = value;
+      }
+    }
+  }
+  wrap.appendChild(table);
+  if (record.note || record.note_link) {
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.textContent = record.note || "";
+    if (record.note_link) note.append(record.note ? " " : "", datasetLink(record, record.note_link));
+    wrap.appendChild(note);
+  }
+  return wrap;
+}
+
+function replyTable(record) {
+  if (record.kind === "dataset_summary") return resultTable(record);
+  if (record.kind === "match_summary") {
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.append(datasetLink(record, record.note_link));
+    return note;
+  }
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = t("查看表格（{0} 行）", record.rows.length.toLocaleString());
+  details.appendChild(summary);
+  details.addEventListener("toggle", function renderTable() {
+    if (!details.open) return;
+    details.appendChild(resultTable(record));
+    details.removeEventListener("toggle", renderTable);
+  });
+  return details;
+}
+
+// Light layout for the plain-text answers (built with DOM nodes, never innerHTML):
+// a short line ending in 「：」/":" is a heading, 「· 」 lines are a list, indented 「1. 」 lines are its numbered
+// sub-steps, 「名称：值」 bullets get the name in bold, and the 「来源 …」 / "Source …" line is set small.
+function formatMessage(message) {
+  const box = document.createElement("div");
+  box.className = "summary formatted";
+  const text = String(message ?? "");
+  if (!/\n/.test(text)) {
+    const p = document.createElement("p");
+    p.textContent = text;
+    box.appendChild(p);
+    return box;
+  }
+  let list = null, last = null, first = true;
+  const bullet = /^\s*[·•]\s?(.*)$/, step = /^\s+(\d+)\.\s+(.*)$/;
+  const heading = line => line.length <= 48 && /[：:]\s*$/.test(line) && !/^\s*[·•]/.test(line) && !/https?:/.test(line);
+  const withLabel = (node, value) => {
+    const m = value.match(/^([^：:。，,.]{1,24}?)([：:])\s*(.+)$/);
+    if (m && !/^\d/.test(m[1]) && !/https?$/.test(m[1])) {
+      const b = document.createElement("span");
+      b.className = "label";
+      b.textContent = m[1] + m[2];
+      node.append(b, " " + m[3]);
+    } else node.textContent = value;
+  };
+  for (const raw of text.split("\n")) {
+    const line = raw.replace(/\s+$/, "");
+    if (!line.trim()) { list = null; last = null; continue; }
+    const s = line.match(step), b = line.match(bullet);
+    if (s && last) {
+      let ol = last.querySelector(":scope > ol");
+      if (!ol) { ol = document.createElement("ol"); last.appendChild(ol); }
+      const li = document.createElement("li");
+      li.textContent = s[2];
+      ol.appendChild(li);
+    } else if (b) {
+      if (!list) { list = document.createElement("ul"); box.appendChild(list); }
+      last = document.createElement("li");
+      withLabel(last, b[1]);
+      list.appendChild(last);
+    } else if (heading(line.trim()) && !first) {
+      const h = document.createElement("h4");
+      h.textContent = line.trim();
+      box.appendChild(h);
+      list = null; last = null;
+    } else {
+      const p = document.createElement("p");
+      if (/^(来源|Source)\b|^来源 /.test(line.trim())) p.className = "source";
+      else if (first) p.className = "lead";
+      p.textContent = line.trim();
+      box.appendChild(p);
+      list = null; last = null;
+    }
+    first = false;
+  }
+  return box;
+}
+
+function show(message, style, data, preview, options, chart, table, plotStart) {
+  const item = document.createElement("article");
+  item.className = "message " + style;
+  item.appendChild(formatMessage(message));
+
+  if (data && Array.isArray(data.groups)) {
+    const coverage = document.createElement("p");
+    coverage.className = "hint";
+    const times = [...new Set(data.groups.map(group => group.timepoint))];
+    if (times.length) {
+      coverage.textContent = times.length > 8
+        ? t("{0}–{1}，共 {2} 个时间点", times[0], times[times.length - 1], times.length)
+        : t("时间点 {0}", times.join(t("、")));
+      item.appendChild(coverage);
+    }
+  }
+  if (data && Array.isArray(data.artifacts)) {
+    const files = document.createElement("p");
+    files.className = "hint";
+    files.textContent = t("产物 {0}", data.artifacts.map(artifact => artifact.name).join(t("、")));
+    item.appendChild(files);
+  }
+  if (preview) {
+    const text = document.createElement("pre");
+    text.textContent = preview;
+    item.appendChild(text);
+  }
+  if (table && !chart) item.appendChild(replyTable(table));
+  if (data) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = t("查看数据和来源");
+    details.appendChild(summary);
+    details.addEventListener("toggle", function renderRecord() {
+      if (!details.open) return;
+      const pre = document.createElement("pre");
+      pre.textContent = JSON.stringify(data, null, 2);
+      details.appendChild(pre);
+      details.removeEventListener("toggle", renderRecord);
+    });
+    item.appendChild(details);
+  }
+  conversation.appendChild(item);
+  if (chart || options?.length) {
+    const figure = document.createElement("div");
+    item.appendChild(figure);
+    ZmapPlots.mount(figure, chart ? [{chart}] : options, {start: chart ? 0 : (plotStart ?? null), loadChart, applyFilter,
+                                                          ask: askQuestion, post: postQuiet});
+  }
+  if (table && chart) item.appendChild(replyTable(table));
+  if (style === "user") {
+    conversation.scrollTop = conversation.scrollHeight;
+  } else {
+    conversation.scrollTop += item.getBoundingClientRect().top - conversation.getBoundingClientRect().top
+      - conversation.clientTop;
+  }
+  return item;
+}
+
+async function send(path, body) {
+  const file = body instanceof File ? body : null;
+  async function request() {
+    const headers = {"X-ZMAP-Session": token, "X-ZMAP-Dialog": dialogId, "X-ZMAP-Lang": ZmapLang.language,
+      "Content-Type": file ? "application/octet-stream" : "application/json"};
+    if (file) headers["X-ZMAP-Filename"] = encodeURIComponent(file.name);
+    const response = await fetch(path, {
+      method: "POST",
+      headers,
+      body: file || JSON.stringify(body)
+    });
+    return {response, reply: await response.json()};
+  }
+  const result = await request();
+  if (result.reply.code !== "session_expired") return result;
+  const session = await fetch("/session", {cache: "no-store"});
+  if (!session.ok) throw new Error(t("无法重新连接本地入口"));
+  token = (await session.json()).session_key;
+  return path === "/submit" ? result : request();
+}
+
+async function uploadDataset(file) {
+  if (!file || uploading) return;
+  uploading = true;
+  uploadButton.disabled = true;
+  uploadButton.textContent = t("正在上传…");
+  try {
+    const {response, reply} = await send("/upload", file);
+    showReply(response, reply);
+    if (response.ok && savedData.open) loadSavedDatasets();
+  } catch {
+    show(t("上传未完成，请重试。"), "error");
+  } finally {
+    uploading = false;
+    uploadButton.textContent = t("上传数据");
+    uploadButton.disabled = busy;
+  }
+}
+
+function showReply(response, reply) {
+  const record = reply.table;
+  if (reply.saved_files_changed && savedData.open) loadSavedDatasets();
+  const uploadGene = reply.dataset_context?.gene;
+  const atlasGene = reply.data?.state === "completed" && reply.data.gene?.gene_symbol;
+  if (response.ok && typeof uploadGene === "string") geneContext = {gene: uploadGene, source: "upload"};
+  else if (response.ok && typeof atlasGene === "string") geneContext = {gene: atlasGene, source: "reference"};
+  const id = record?.kind === "dataset_summary" ? record.upload_id : null;
+  if (reply.dataset_context) {
+    const {table, column, gene} = reply.dataset_context;
+    selectDataset(reply.dataset_context, table, column, gene);
+  } else if (id) {
+    selectDataset(record);
+  }
+  if (id && uploadMessages.has(id)) {
+    uploadMessages.get(id).scrollIntoView({block: "nearest"});
+    return;
+  }
+  const item = show(reply.message, response.ok ? "agent" : "error", reply.data, reply.preview, reply.plot_options, reply.chart, reply.table, reply.plot_start);
+  if (id) uploadMessages.set(id, item);
+  return item;
+}
+
+// 「接着：…」: this answer was given as a follow-up on an earlier one; 「这是新问题」 asks the same text again as new.
+function addFollowing(item, question, reply) {
+  if (!item || !reply.following) return;
+  const bar = document.createElement("div");
+  bar.className = "zmap-following";
+  bar.append(Object.assign(document.createElement("span"), {textContent: t("接着：") + reply.following}));
+  const again = document.createElement("button");
+  again.type = "button";
+  again.textContent = t("这是新问题");
+  again.addEventListener("click", () => {
+    again.disabled = true;
+    call("/ask", {text: question, new_topic: true, dataset_context: datasetContext, gene_context: geneContext},
+         t("按新问题重新回答…"));
+  });
+  bar.append(again);
+  item.insertBefore(bar, item.firstChild);
+}
+
+// 「答得不对」: marks one answer in logs/feedback.jsonl, so the questions the agent gets wrong become eval cases.
+function addFeedback(item, question, reply) {
+  if (!item || !question) return;
+  const bar = document.createElement("div");
+  bar.className = "zmap-feedback";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "zmap-feedback-button";
+  button.textContent = t("答得不对");
+  bar.appendChild(button);
+  button.addEventListener("click", () => {
+    button.hidden = true;
+    const note = document.createElement("input");
+    note.type = "text";
+    note.maxLength = 300;
+    note.placeholder = t("哪里不对？应该怎么答？（可不填）");
+    const save = document.createElement("button");
+    save.type = "button";
+    save.textContent = t("记下");
+    bar.append(note, save);
+    note.focus();
+    async function submit() {
+      save.disabled = note.disabled = true;
+      const ok = await postQuiet("/feedback", {question, note: note.value.trim(),
+        reply: String(reply.message || "").slice(0, 600), route: reply.routing || null,
+        dataset_context: datasetContext});
+      bar.replaceChildren(Object.assign(document.createElement("span"),
+        {className: "hint", textContent: ok ? t("已记下，谢谢。之后会用来改进。") : t("没有记下，请再试一次。")}));
+    }
+    save.addEventListener("click", submit);
+    note.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); submit(); } });
+  });
+  item.appendChild(bar);
+}
+
+function askQuestion(text) {
+  const field = document.getElementById("prompt") || document.querySelector("#chat textarea, #chat input[type=text]");
+  if (!field) return;
+  field.value = text;
+  document.getElementById("chat").requestSubmit();
+}
+
+async function postQuiet(path, request) {
+  try {
+    const {response, reply} = await send(path, request);
+    if (!response.ok) show(reply.message || t("本机服务没有完成这个操作。"), "error");
+    return response.ok;
+  } catch {
+    show(t("本机服务没有响应。"), "error");
+    return false;
+  }
+}
+
+async function applyFilter(request) {
+  try {
+    const {response, reply} = await send("/filter", request);
+    showReply(response, reply);
+    if (response.ok && savedData.open) loadSavedDatasets();
+    return response.ok;
+  } catch {
+    show(t("保存过滤后的文件时本机服务没有响应。"), "error");
+    return false;
+  }
+}
+
+async function loadSavedDatasets() {
+  savedFiles.textContent = t("正在读取…");
+  try {
+    const {response, reply} = await send("/upload/list", {});
+    if (!response.ok) throw new Error(reply.message);
+    savedFiles.replaceChildren();
+    for (const file of reply.datasets) {
+      const link = document.createElement("a");
+      link.href = "#conversation";
+      link.textContent = file.name;
+      link.addEventListener("click", async event => {
+        event.preventDefault();
+        const existing = uploadMessages.get(file.upload_id);
+        if (existing) {
+          selectDataset(file);
+          existing.scrollIntoView({block: "nearest"});
+          return;
+        }
+        try {
+          const {response, reply} = await send("/upload/summary", {upload_id: file.upload_id});
+          showReply(response, reply);
+        } catch {
+          show(t("暂时无法打开这份数据的摘要。"), "error");
+        }
+      });
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "file-delete";
+      remove.textContent = "×";
+      remove.title = t("删除 {0}", file.name);
+      remove.setAttribute("aria-label", remove.title);
+      remove.addEventListener("click", async () => {
+        if (!window.confirm(t("删除 {0}？删除后不能恢复。", file.name))) return;
+        remove.disabled = true;
+        try {
+          const {response, reply} = await send("/upload/delete", {upload_id: file.upload_id});
+          if (!response.ok) throw new Error(reply.message);
+          if (datasetContext?.upload_id === file.upload_id) clearDataset();
+          uploadMessages.delete(file.upload_id);
+          row.remove();
+          if (!savedFiles.children.length) savedFiles.textContent = t("还没有上传的数据。");
+        } catch {
+          remove.disabled = false;
+          show(t("没能删除 {0}，请再试一次。", file.name), "error");
+        }
+      });
+      const row = document.createElement("div");
+      row.className = "file-row";
+      row.append(link, remove);
+      savedFiles.append(row);
+    }
+    if (!reply.datasets.length) savedFiles.textContent = t("还没有上传的数据。");
+  } catch {
+    savedFiles.textContent = t("暂时无法读取已上传的数据。");
+  }
+}
+
+function openDatasetPreview(record, view, startPage = 0) {
+  previewState = {upload_id: record.upload_id, view};
+  const title = {obs: t("obs · 细胞注释"), var: t("var · 特征注释"), X: t("X · 主矩阵")};
+  if (view[0] === "values") {
+    selectDataset(record, view[1], view[2]);
+    document.getElementById("preview-title").textContent = t("{0} · 唯一值", `${view[1]}.${view[2]}`);
+  } else if (view[0] === "matches") {
+    selectDataset(record, view[1], view[2]);
+    document.getElementById("preview-title").textContent = t("{0} · 匹配名单", `${view[1]}.${view[2]}`);
+  } else {
+    selectDataset(record, view[0]);
+    document.getElementById("preview-title").textContent = title[view[0]] || view.join(" / ");
+  }
+  document.getElementById("preview-file").textContent = record.name;
+  previewContent.replaceChildren();
+  previewControls.hidden = true;
+  previewDialog.showModal();
+  loadDatasetPage(startPage, 0);
+}
+
+async function loadDatasetPage(page, columnPage) {
+  const state = previewState;
+  if (!state || state.loading) return;
+  state.loading = true;
+  for (const button of previewControls.querySelectorAll("button")) button.disabled = true;
+  previewStatus.textContent = t("正在读取数据…");
+  try {
+    const {response, reply} = await send("/upload/table", {
+      upload_id: state.upload_id, view: state.view, page, column_page: columnPage
+    });
+    if (state !== previewState) return;
+    if (!response.ok) throw new Error(reply.message);
+    const table = reply.table;
+    state.table = table;
+    const rowRange = table.rows.length ? `${table.row_start + 1}–${table.row_start + table.rows.length}` : "0";
+    const nColumns = table.headings.length - 1;
+    const colRange = nColumns ? `${table.column_start + 1}–${table.column_start + nColumns}` : "0";
+    previewStatus.textContent = t("行 {0} / {1}　列 {2} / {3}", rowRange, table.row_total.toLocaleString(), colRange, table.column_total.toLocaleString());
+    previewContent.replaceChildren(resultTable(table));
+  } catch (error) {
+    if (state === previewState) previewStatus.textContent = error.message || t("暂时无法预览这张表。");
+  } finally {
+    state.loading = false;
+    if (state === previewState && state.table) {
+      const {row_page, column_page, row_start, row_total, column_start, column_total, headings, rows} = state.table;
+      previewControls.hidden = row_start === 0 && rows.length >= row_total && headings.length - 1 >= column_total;
+      previewColumnControls.hidden = headings.length - 1 >= column_total;
+      previewRowPrev.disabled = row_page === 0;
+      previewRowNext.disabled = row_start + rows.length >= row_total;
+      previewColumnPrev.disabled = column_page === 0;
+      previewColumnNext.disabled = column_start + headings.length - 1 >= column_total;
+    }
+  }
+}
+
+function moveDatasetPage(rowStep, columnStep) {
+  if (previewState?.table) {
+    loadDatasetPage(previewState.table.row_page + rowStep, previewState.table.column_page + columnStep);
+  }
+}
+
+async function loadChart(request) {
+  const {reply, response} = await send("/umap", request);
+  if (!response.ok || !reply.chart) throw new Error(reply.message || t("无法读取 UMAP。请重试。"));
+  return reply.chart;
+}
+
+async function call(path, body, busyText, polling = false) {
+  if (busy) return;
+  clearTimeout(resultPoll);
+  busy = true;
+  activity.textContent = busyText;
+  document.querySelectorAll("#dialog button").forEach(button => { button.disabled = true; });
+  if (path === "/submit") {
+    submitToken = "";
+    run.hidden = true;
+  }
+  try {
+    const {response, reply} = await send(path, body);
+    if (reply.local_metadata) {
+      const item = showReply(response, reply);
+      if (path === "/ask") { addFollowing(item, body.text, reply); addFeedback(item, body.text, reply); }
+      return;
+    }
+    if (path === "/ask") {
+      submitToken = "";
+      run.hidden = true;
+    }
+    if (reply.code === "session_expired") {
+      show(t("已重新连接。上一次的运行预览已过期，请重新预览后运行。"), "agent");
+      return;
+    }
+    if (reply.code === "run_changed") {
+      pendingRun = undefined;
+      return;
+    }
+    const pending = reply.run_id && reply.data?.analysis === "atlas_expression"
+      && ["queued", "running"].includes(reply.data.state);
+    if (reply.submitting) {
+      submittingRun = reply.run_id;
+      if (polling) return;          // still submitting: nothing new to show
+    } else if (polling && path === "/status" && submittingRun) {
+      submittingRun = undefined;    // the background submission finished: show its outcome below
+    }
+    if (!polling || !pending) {
+      const item = showReply(response, reply);
+      if (path === "/ask") { addFollowing(item, body.text, reply); addFeedback(item, body.text, reply); }
+    }
+    if (pending) pendingRun = reply.run_id;
+    else if (reply.run_id !== pendingRun || reply.data || !response.ok) pendingRun = undefined;
+    if (reply.submit_token) {
+      submitToken = reply.submit_token;
+      run.hidden = false;
+    }
+    status.hidden = !reply.run_id;
+    resultButton.hidden = !reply.run_id;
+  } catch {
+    show(t("本机 ZMAP 服务未响应。可双击「启动 ZMAP 对话.command」重新打开对话。"), "error");
+  } finally {
+    busy = false;
+    activity.textContent = "";
+    document.querySelectorAll("#dialog button").forEach(button => { button.disabled = false; });
+    uploadButton.disabled = uploading;
+    if (pendingRun) resultPoll = setTimeout(() => call("/result", {run_id: pendingRun}, t("正在取 ZMAP 结果…"), true), 20000);
+    scheduleSubmitPoll();
+  }
+}
+
+function scheduleSubmitPoll() {
+  clearTimeout(submitPoll);
+  if (!submittingRun) return;
+  submitPoll = setTimeout(() => {
+    if (busy) { scheduleSubmitPoll(); return; }     // the user is asking something: check again a moment later
+    call("/status", {run_id: submittingRun}, t("正在查提交进度…"), true);
+  }, 4000);
+}
+
+function showLanguage() {
+  const button = document.getElementById("language");
+  const english = ZmapLang.language === "en";
+  button.textContent = english ? "中文" : "English";
+  button.lang = english ? "zh-CN" : "en";
+  button.title = english ? "切换到中文界面" : "Switch the page to English";
+  button.setAttribute("aria-label", button.title);
+}
+
+function bindDialog() {
+  ZmapLang.apply();
+  showLanguage();
+  document.getElementById("language").addEventListener("click", () => {
+    ZmapLang.set(ZmapLang.language === "en" ? "zh" : "en");
+    showLanguage();
+    if (datasetContext) selectDataset(datasetContext, datasetContext.table, datasetContext.column, datasetContext.gene);
+  });
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("zmap-dataset-context"));
+    if (saved?.upload_id && saved?.name) selectDataset(saved, saved.table, saved.column, saved.gene);
+  } catch {}
+  uploadButton.addEventListener("click", () => datasetFile.click());
+  savedData.addEventListener("toggle", () => { if (savedData.open) loadSavedDatasets(); });
+  document.getElementById("preview-close").addEventListener("click", () => previewDialog.close());
+  previewDialog.addEventListener("close", () => { previewState = undefined; });
+  previewRowPrev.addEventListener("click", () => moveDatasetPage(-1, 0));
+  previewRowNext.addEventListener("click", () => moveDatasetPage(1, 0));
+  previewColumnPrev.addEventListener("click", () => moveDatasetPage(0, -1));
+  previewColumnNext.addEventListener("click", () => moveDatasetPage(0, 1));
+  datasetFile.addEventListener("change", () => {
+    const file = datasetFile.files[0];
+    datasetFile.value = "";
+    uploadDataset(file);
+  });
+  document.getElementById("chat").addEventListener("submit", event => {
+    event.preventDefault();
+    if (busy) return;
+    const text = promptField.value.trim();
+    if (!text) return;
+    promptField.value = "";
+    show(text, "user");
+    call("/ask", {text, dataset_context: datasetContext, gene_context: geneContext}, t("正在处理…"));
+  });
+  run.addEventListener("click", () => call("/submit", {token: submitToken}, t("正在运行…")));
+  status.addEventListener("click", () => call("/status", {}, t("正在查状态…")));
+  resultButton.addEventListener("click", () => call("/result", {}, t("正在取结果…")));
+  document.querySelectorAll("[data-example]").forEach(button => {
+    button.addEventListener("click", () => {
+      promptField.value = button.getAttribute("data-example");
+      promptField.focus();
+    });
+  });
+}
+
+if (location.protocol === "http:" || location.protocol === "https:") {
+  document.getElementById("file-entry").hidden = true;
+  document.getElementById("dialog").hidden = false;
+  bindDialog();
+}
+</script>
+</body>
+</html>

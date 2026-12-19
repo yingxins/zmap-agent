@@ -1,0 +1,635 @@
+"""ZMAP label transfer (and, with --projection, placement on the ZMAP UMAP) for an uploaded H5AD, run on C4
+with zmap-tools: baseline2 classifiers, apply_encoder + zmap_projection with the package's own models.
+
+The dialogue sends this file over ssh and runs it with the C4 base Python, in the agent's registry directory:
+
+    --plan --sha256 S --size N --name F [--count-layer L] --tools-python P [--projection]   → run record (no side effects)
+    --receive RUN_ID                     (H5AD bytes on stdin after the program) → stores runs/zmap_annotate/RUN_ID/input.h5ad
+    --submit RUN_ID                      → sbatch the worker
+    --run-id RUN_ID                      → status
+    --fetch RUN_ID                       → status plus the predictions (gzip + base64)
+    --compute RUN_DIR                    (inside the SLURM job, with the zmap-tools Python) → predictions.tsv.gz, result.json
+
+With --analysis doublets the same steps run Scrublet (scanpy.pp.scrublet) and/or scDblFinder (R, run from a
+clean R environment) per sample, and the predictions hold per-cell doublet scores and calls.
+With --analysis embedding it runs the standard scanpy PCA (and neighbours + UMAP) and returns the coordinates.
+
+Every reply is one JSON object on stdout; "state" is planned | queued | running | completed | blocked.
+"""
+import argparse
+import base64
+import gzip
+from hashlib import sha256
+import json
+from pathlib import Path
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+
+RUNS = Path.cwd() / "runs" / "zmap_annotate"
+RUN_ID = re.compile(r"(?:annot|dbl|emb|bat)-[0-9a-f]{24}")
+PREFIX = {"annotate": "annot-", "doublets": "dbl-", "embedding": "emb-", "batch": "bat-"}
+DOUBLET_METHODS = ("scrublet", "scdblfinder")
+R_SCRIPT = r"""
+suppressPackageStartupMessages({library(Matrix); library(SingleCellExperiment); library(scDblFinder)})
+args <- commandArgs(trailingOnly = TRUE)
+dir <- args[1]
+counts <- as(readMM(file.path(dir, "counts.mtx")), "CsparseMatrix")
+cells <- readLines(file.path(dir, "cells.txt"))
+colnames(counts) <- cells
+rownames(counts) <- readLines(file.path(dir, "genes.txt"))
+sce <- SingleCellExperiment(list(counts = counts))
+samples <- if (file.exists(file.path(dir, "samples.txt"))) readLines(file.path(dir, "samples.txt")) else NULL
+set.seed(123)
+sce <- scDblFinder(sce, samples = samples)
+write.table(data.frame(cell = cells, score = sce$scDblFinder.score, class = as.character(sce$scDblFinder.class)),
+            file.path(dir, "scdblfinder.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
+cat(as.character(packageVersion("scDblFinder")), file = file.path(dir, "scdblfinder.version"))
+"""
+
+
+def clean_r_env():
+    """R without the user's ~/.Renviron and personal library (packages built for another R break loading)."""
+    import os
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("R_LIBS", "R_ENVIRON", "R_PROFILE"))}
+    env["R_LIBS_USER"] = "/nonexistent"
+    return env
+MODELS = (("celltype", "baseline2"), ("tissue", "baseline_tissue"))
+COLUMNS = ("cell_id", "celltype", "celltype_prob", "celltype_thr", "tissue", "tissue_prob", "tissue_thr",
+           "time", "time_prob", "stage", "stage_prob")
+
+
+def write_json(path, data):
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+        json.dump(data, stream, ensure_ascii=False, allow_nan=False)
+    Path(stream.name).replace(path)
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def file_sha256(path):
+    digest = sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def check_tools(python, analysis="annotate", rscript=""):
+    """The job's tools must load; each answer is cached per interpreter."""
+    # zmap/predict/__init__.py re-exports a *function* named baseline2, so `import zmap.predict.baseline2 as b`
+    # binds that function; look the module up in sys.modules instead.
+    probe = {"annotate": "import sys; from zmap.predict.baseline2 import predict_baseline2; "
+                         "print(sys.modules['zmap.predict.baseline2'].__file__)",
+             "doublets": "import scanpy as sc; assert hasattr(sc.pp, 'scrublet'); print(sc.__file__)",
+             "embedding": "import scanpy as sc, umap; print(sc.__version__, umap.__version__)",
+             "harmony": "import scanpy as sc, umap, harmonypy, importlib.metadata as m; "
+                        "print(sc.__version__, umap.__version__, m.version('harmonypy'))",
+             # Checked without importing: scib-metrics pulls in JAX, whose jaxlib needs AVX, and the C4 login node
+             # (where this check runs) has no AVX. The job itself runs on a compute node.
+             "batch": "import importlib.metadata as m, importlib.util as u; "
+                      "assert all(u.find_spec(p) for p in ('scib_metrics', 'scanpy', 'jax')); "
+                      "print(m.version('scib-metrics'), m.version('scanpy'), m.version('jaxlib'))"}[analysis]
+    checks = [(python, [python, "-c", probe], None)]
+    if rscript:
+        checks.append((rscript, [rscript, "--vanilla", "-e", "suppressPackageStartupMessages(library(scDblFinder)); "
+                                 "cat(as.character(packageVersion('scDblFinder')))"], clean_r_env()))
+    RUNS.mkdir(parents=True, exist_ok=True)
+    cache_path = RUNS / "tools_check.json"
+    cache = read_json(cache_path) if cache_path.is_file() else {}
+    for program, command, env in checks:
+        path = Path(program)
+        if not path.is_file():
+            raise ValueError(f"C4 上找不到 {program}。请在 config.json 里改成正确路径。")
+        key = f"{' '.join(command)}:{path.stat().st_mtime_ns}"
+        if cache.get(key):
+            continue
+        probe = subprocess.run(command, capture_output=True, text=True, timeout=180, env=env)
+        if probe.returncode and analysis == "harmony" and "harmonypy" in probe.stderr:
+            raise ValueError(f"{program} 里还没有 harmonypy。在终端运行一次（几十秒）：\n"
+                             f"ssh c4 '{program} -m pip install harmonypy'\n装好后再说一次「去除批次效应」。")
+        if probe.returncode:
+            raise ValueError(f"{program} 无法加载所需的包：" + (probe.stderr.strip().splitlines() or ["?"])[-1])
+        cache[key] = probe.stdout.strip()[-200:] or "ok"
+    write_json(cache_path, cache)
+
+
+def plan(args, code):
+    if not re.fullmatch(r"[0-9a-f]{64}", args.sha256) or args.size <= 0:
+        raise ValueError("文件校验信息无效。")
+    doublets = args.analysis == "doublets"
+    methods = [m for m in args.methods.split(",") if m] if doublets else []
+    if doublets and (not methods or any(m not in DOUBLET_METHODS for m in methods)):
+        raise ValueError("双细胞方法只能是 scrublet、scdblfinder 或两者。")
+    rscript = args.rscript if "scdblfinder" in methods else ""
+    harmony = args.analysis == "embedding" and bool(json.loads(args.embedding or "{}").get("harmony"))
+    check_tools(args.tools_python, "harmony" if harmony else args.analysis, rscript)
+    identity = {"input_sha256": args.sha256, "count_layer": args.count_layer, "tools_python": args.tools_python,
+                "code_sha256": sha256(code).hexdigest(), "projection": bool(args.projection)}
+    if doublets:
+        identity = dict(identity, projection=False, methods=methods, sample_key=args.sample_key, rscript=rscript)
+    if args.analysis == "embedding":
+        spec = json.loads(args.embedding or "{}")
+        grid = spec.get("grid") or []
+        if not grid or len(grid) > 12 or not all(e.get("pca_key") or e.get("umap_key") or e.get("harmony_key") for e in grid):
+            raise ValueError("PCA/UMAP 参数组合无效（1–12 组）。")
+        if spec.get("harmony"):
+            h = spec["harmony"]
+            if len(grid) != 1 or not isinstance(h.get("batch_key"), str) or not (0 <= float(h.get("theta", -1)) <= 10) \
+                    or not (0 < float(h.get("lambda", 0)) <= 10) or not (0 < float(h.get("sigma", 0)) <= 1) \
+                    or not (1 <= int(h.get("max_iter", 0)) <= 100):
+                raise ValueError("Harmony 参数无效。")
+        identity = dict(identity, projection=False, embedding=spec)
+    if args.analysis == "batch":
+        spec = json.loads(args.batch or "{}")
+        keys = spec.get("embeddings") or []
+        metrics = spec.get("metrics") or []
+        needs_labels = bool(set(metrics) & {"scib_batch", "bio"})
+        if (not spec.get("batch_key") or (needs_labels and not spec.get("label_key")) or len(keys) > 8
+                or not all(isinstance(k, str) for k in keys) or not metrics
+                or not isinstance(spec.get("reference") or "", str)
+                or not set(metrics) <= {"ilisi", "kbet", "scib_batch", "bio", "pcr", "aggregate"}):
+            raise ValueError("批次效应评估的参数无效（需要批次列、所选指标，以及最多 8 个嵌入；生物信号和其余批次指标还需要细胞类型列）。")
+        identity = dict(identity, projection=False, batch=spec)
+    run_id = PREFIX[args.analysis] + sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:24]
+    record = dict(identity, analysis="zmap_annotate" if args.analysis == "annotate" else args.analysis, run_id=run_id,
+                  name=args.name, size=args.size, partition=args.partition)
+    run_dir = RUNS / run_id
+    if not (run_dir / "plan.json").is_file():
+        return dict(record, state="planned", uploaded=(run_dir / "input.h5ad").is_file())
+    return status(run_dir)
+
+
+def receive(run_id, stream):
+    run_dir = RUNS / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    partial = run_dir / "input.h5ad.part"
+    digest, size = sha256(), 0
+    with partial.open("wb") as target:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+            size += len(block)
+            target.write(block)
+    partial.replace(run_dir / "input.h5ad")
+    return {"state": "received", "run_id": run_id, "sha256": digest.hexdigest(), "size": size}
+
+
+def submit(run_id, record, code):
+    run_dir = RUNS / run_id
+    source = run_dir / "input.h5ad"
+    if (run_dir / "job.json").is_file() or (run_dir / "result.json").is_file():
+        return status(run_dir)
+    if not source.is_file() or file_sha256(source) != record["input_sha256"]:
+        return dict(record, state="planned", uploaded=False, message="C4 上的输入文件缺失或与本机不一致，需要重新上传。")
+    write_json(run_dir / "plan.json", record)
+    script = run_dir / "worker.py"
+    script.write_bytes(code)
+    command = ["sbatch", "--parsable", "--job-name=zmap-" + run_id.split("-")[0] + "-" + run_id.split("-")[1][:12],
+               "--chdir=" + str(Path.cwd()), "--output=" + str(run_dir / "slurm.out"),
+               "--error=" + str(run_dir / "slurm.err"),
+               "--time=" + ("04:00:00" if record.get("analysis") == "batch" else "02:00:00"),
+               "--cpus-per-task=" + ("8" if record.get("analysis") == "batch" else "4"),
+               "--mem=" + ("64G" if record.get("projection") or record.get("analysis") == "batch" else "32G")]
+    if record.get("partition"):
+        command.append("--partition=" + record["partition"])
+    if record.get("analysis") == "batch":
+        command.append("--constraint=cpu_avx")      # JAX (scib-metrics) needs AVX; C4 tags those nodes cpu_avx
+    command.append("--wrap=" + shlex.join([record["tools_python"], "-B", str(script), "--compute", str(run_dir)]))
+    submitted = subprocess.run(command, capture_output=True, text=True)
+    slurm_id = submitted.stdout.strip().split(";")[0]
+    if submitted.returncode or not slurm_id.isdigit():
+        return dict(record, state="blocked", message=submitted.stderr.strip() or "SLURM 没有接受作业。")
+    write_json(run_dir / "job.json", {"slurm_job_id": slurm_id})
+    return status(run_dir)
+
+
+def status(run_dir):
+    record = read_json(run_dir / "plan.json")
+    if (run_dir / "result.json").is_file():
+        return dict(record, **read_json(run_dir / "result.json"))
+    if (run_dir / "failure.json").is_file():
+        return dict(record, **read_json(run_dir / "failure.json"))
+    if not (run_dir / "job.json").is_file():
+        return dict(record, state="planned", uploaded=(run_dir / "input.h5ad").is_file())
+    job = read_json(run_dir / "job.json")
+    queue = subprocess.run(["squeue", "-h", "-j", job["slurm_job_id"], "-o", "%T"], capture_output=True, text=True)
+    state = queue.stdout.strip().splitlines()
+    if not state:
+        history = subprocess.run(["sacct", "-X", "-j", job["slurm_job_id"], "-n", "-o", "State"],
+                                 capture_output=True, text=True)
+        state = history.stdout.strip().splitlines()
+    label = state[0].split()[0].casefold().rstrip("+") if state else "pending"
+    if label in {"failed", "cancelled", "timeout", "out_of_memory", "node_fail", "completed"}:
+        tail = (run_dir / "slurm.err").read_text(errors="replace")[-800:] if (run_dir / "slurm.err").is_file() else ""
+        return dict(record, **job, state="blocked", message=f"C4 作业状态为 {label}。{tail}")
+    return dict(record, **job, state="running" if label == "running" else "queued")
+
+
+def fetch(run_dir):
+    reply = status(run_dir)
+    if reply.get("state") == "completed":
+        if (run_dir / "predictions.tsv.gz").is_file():
+            reply["predictions_gzip_b64"] = base64.b64encode((run_dir / "predictions.tsv.gz").read_bytes()).decode("ascii")
+        if (run_dir / "embedding.npz").is_file():
+            reply["embedding_npz_b64"] = base64.b64encode((run_dir / "embedding.npz").read_bytes()).decode("ascii")
+        if (run_dir / "background.npz").is_file():
+            reply["background_npz_b64"] = base64.b64encode((run_dir / "background.npz").read_bytes()).decode("ascii")
+    return reply
+
+
+def compute_doublets(run_dir, record):
+    """Inside the job: the chosen doublet detectors, per sample, on raw counts."""
+    import anndata as ad
+    import numpy as np
+
+    adata = ad.read_h5ad(run_dir / "input.h5ad")
+    adata.obs_names = adata.obs_names.astype(str)
+    layer = record.get("count_layer") or ""
+    counts = adata.layers[layer] if layer else adata.X
+    adata = ad.AnnData(X=counts.copy(), obs=adata.obs[[record["sample_key"]]] if record.get("sample_key") else None,
+                       var=adata.var[[]])
+    adata.obs_names = adata.obs_names.astype(str)
+    samples = adata.obs[record["sample_key"]].astype(str).to_numpy() if record.get("sample_key") else None
+    columns, values, info = ["cell_id"], [list(adata.obs_names)], {}
+    if "scrublet" in record["methods"]:
+        import scanpy as sc
+
+        try:
+            work = adata.copy()
+            sc.pp.scrublet(work, batch_key=record.get("sample_key") or None, random_state=0)
+            columns += ["scrublet_score", "scrublet_call"]
+            values += [[f"{v:.5f}" for v in work.obs["doublet_score"]], [str(bool(v)) for v in work.obs["predicted_doublet"]]]
+            info["scrublet"] = {"version": sc.__version__}
+        except Exception as exc:
+            info["scrublet"] = {"error": f"{type(exc).__name__}: {exc}"[-800:]}
+    if "scdblfinder" in record["methods"]:
+        try:
+            from scipy import io as spio, sparse
+
+            work_dir = run_dir / "scdblfinder"
+            work_dir.mkdir(exist_ok=True)
+            matrix = sparse.csr_matrix(adata.X).T.tocoo()          # genes × cells, as R expects
+            matrix.data = np.rint(matrix.data)
+            spio.mmwrite(str(work_dir / "counts.mtx"), matrix, field="integer")
+            (work_dir / "cells.txt").write_text("\n".join(adata.obs_names) + "\n")
+            (work_dir / "genes.txt").write_text("\n".join(f"g{i}" for i in range(adata.n_vars)) + "\n")
+            if samples is not None:
+                (work_dir / "samples.txt").write_text("\n".join(samples) + "\n")
+            (work_dir / "run.R").write_text(R_SCRIPT)
+            done = subprocess.run([record["rscript"], "--vanilla", str(work_dir / "run.R"), str(work_dir)],
+                                  capture_output=True, text=True, env=clean_r_env(), timeout=6000)
+            if done.returncode:
+                raise RuntimeError(done.stderr.strip()[-800:])
+            table = [line.split("\t") for line in (work_dir / "scdblfinder.tsv").read_text().splitlines()[1:]]
+            by_cell = {row[0]: row for row in table}
+            columns += ["scdblfinder_score", "scdblfinder_class"]
+            values += [[f"{float(by_cell[c][1]):.5f}" for c in adata.obs_names], [by_cell[c][2] for c in adata.obs_names]]
+            info["scdblfinder"] = {"version": (work_dir / "scdblfinder.version").read_text().strip()}
+        except Exception as exc:
+            info["scdblfinder"] = {"error": f"{type(exc).__name__}: {exc}"[-800:]}
+    if len(columns) == 1:
+        raise RuntimeError("; ".join(f"{k}: {v.get('error')}" for k, v in info.items()))
+    rows = ["\t".join(row) for row in zip(*values)]
+    (run_dir / "predictions.tsv.gz").write_bytes(gzip.compress(("\t".join(columns) + "\n" + "\n".join(rows) + "\n").encode()))
+    write_json(run_dir / "result.json", {"state": "completed", "n_cells": len(rows), "methods_run": info})
+
+
+def compute_embedding(run_dir, record):
+    """Inside the job: scanpy PCA → neighbours → UMAP for every parameter set of the grid.
+
+    Arrays are named by the obsm key they become: obsm__<key>, plus varratio__<key> / variance__<key> for PCAs.
+    PCAs are shared between grid entries with the same HVG count and number of components."""
+    import anndata as ad
+    import numpy as np
+    import scanpy as sc
+
+    spec = record["embedding"]
+    adata = ad.read_h5ad(run_dir / "input.h5ad")
+    layer = record.get("count_layer")
+    kind = spec.get("matrix_kind", "counts")
+    normalised, pcas, arrays, runs = None, {}, {}, []
+
+    def pca_for(n_top, n_comps):
+        nonlocal normalised
+        if (n_top, n_comps) in pcas:
+            return pcas[(n_top, n_comps)]
+        if normalised is None:
+            normalised = ad.AnnData(X=(adata.layers[layer] if layer else adata.X).copy(), obs=adata.obs[[]], var=adata.var[[]])
+            if kind == "counts":
+                sc.pp.normalize_total(normalised, target_sum=1e4)
+                sc.pp.log1p(normalised)
+            elif kind == "tpm":
+                normalised.X = normalised.X / 100.0
+                sc.pp.log1p(normalised)
+        work = normalised.copy()
+        n_top = min(int(n_top), work.n_vars)
+        sc.pp.highly_variable_genes(work, n_top_genes=n_top, flavor="seurat")
+        work = work[:, work.var["highly_variable"]].copy()
+        sc.pp.scale(work, max_value=10)
+        n_comps = min(int(n_comps), work.n_obs - 1, work.n_vars - 1)
+        sc.pp.pca(work, n_comps=n_comps, random_state=0)
+        pcas[(n_top, n_comps)] = (work.obsm["X_pca"].astype(np.float32), work.uns["pca"])
+        return pcas[(n_top, n_comps)]
+
+    harmony = spec.get("harmony")
+    for entry in spec["grid"]:
+        done = dict(entry)
+        if spec.get("pca_source"):
+            basis = np.asarray(adata.obsm[spec["pca_source"]], dtype=np.float32)
+        else:
+            basis, uns = pca_for(entry["n_top_genes"], entry["n_comps"])
+            if entry.get("pca_key") and f"obsm__{entry['pca_key']}" not in arrays:
+                arrays[f"obsm__{entry['pca_key']}"] = basis
+                arrays[f"varratio__{entry['pca_key']}"] = np.asarray(uns["variance_ratio"], dtype=np.float32)
+                arrays[f"variance__{entry['pca_key']}"] = np.asarray(uns["variance"], dtype=np.float32)
+        if harmony and entry.get("harmony_key"):
+            # Harmony on the PCA: the corrected components replace the PCA as the basis of the UMAP
+            import importlib.metadata
+
+            import harmonypy
+
+            batches = adata.obs[harmony["batch_key"]].astype(str)
+            if batches.nunique() < 2:
+                raise ValueError(f"obs.{harmony['batch_key']} 只有一个批次，没有可校正的。")
+            out = harmonypy.run_harmony(basis, batches.to_frame(), [harmony["batch_key"]], theta=float(harmony["theta"]),
+                                        lamb=float(harmony["lambda"]), sigma=float(harmony["sigma"]),
+                                        max_iter_harmony=int(harmony["max_iter"]), random_state=0, verbose=False)
+            corrected = np.asarray(out.Z_corr, dtype=np.float32)
+            if corrected.shape[0] != adata.n_obs:
+                corrected = corrected.T
+            arrays[f"obsm__{entry['harmony_key']}"] = corrected
+            basis = corrected
+            done["harmony"] = dict(harmony, harmonypy=importlib.metadata.version("harmonypy"),
+                                   iterations=int(getattr(out, "max_iter_harmony", harmony["max_iter"])))
+        if entry.get("umap_key"):
+            holder = ad.AnnData(X=np.zeros((adata.n_obs, 1), dtype=np.float32))
+            holder.obsm["X_basis"] = basis
+            n_pcs = min(int(entry["n_pcs"]), basis.shape[1])
+            sc.pp.neighbors(holder, n_neighbors=int(entry["n_neighbors"]), n_pcs=n_pcs, use_rep="X_basis", random_state=0)
+            sc.tl.umap(holder, min_dist=float(entry["min_dist"]), random_state=0)
+            arrays[f"obsm__{entry['umap_key']}"] = holder.obsm["X_umap"].astype(np.float32)
+            done["n_pcs"] = n_pcs
+        runs.append(done)
+    steps = {"counts": "normalize_total(1e4) + log1p", "tpm": "log1p(TPM/100)", "log": "log values from the file"}[kind]
+    params = {"steps": [] if spec.get("pca_source") else [steps], "grid": runs, "scanpy": sc.__version__,
+              "pca_source": spec.get("pca_source"), "random_state": 0}
+    np.savez_compressed(run_dir / "embedding.npz", cell_ids=np.asarray([str(v) for v in adata.obs_names], dtype=str), **arrays)
+    write_json(run_dir / "result.json", {"state": "completed", "n_cells": int(adata.n_obs), "embedding_params": params})
+
+
+def compute_batch(run_dir, record):
+    """Inside the job: scIB metrics (scib-metrics Benchmarker) for each embedding, plus how much of each
+    embedding's variance the batch labels explain (principal component regression).
+
+    Only the file's own embeddings are scored; nothing is recomputed. The file's uncorrected PCA (spec["reference"],
+    usually X_pca) is the pre-integration reference for PCR comparison; without one, PCR comparison is skipped.
+    Cells without a batch or a label (missing, unassigned) are left out and counted."""
+    import importlib.metadata
+
+    import anndata as ad
+    import numpy as np
+    try:
+        import scib_metrics
+        from scib_metrics.benchmark import BatchCorrection, Benchmarker, BioConservation
+        from scib_metrics.utils import principal_component_regression
+    except RuntimeError as exc:
+        if "AVX" not in str(exc):
+            raise
+        import socket
+
+        raise RuntimeError(f"计算节点 {socket.gethostname()} 的 CPU 不支持 AVX，scib-metrics 依赖的 JAX 无法运行。"
+                           "请在 config.json 里把 annotate_partition 设成有 AVX 节点的分区后重试。") from exc
+
+    spec = record["batch"]
+    chosen = set(spec.get("metrics") or ["ilisi", "kbet", "scib_batch", "bio", "pcr"])
+    label_key = spec.get("label_key") or None
+    adata = ad.read_h5ad(run_dir / "input.h5ad")
+    n_input = int(adata.n_obs)
+    batch = adata.obs[spec["batch_key"]].astype(str)
+    missing = {"nan", "none", "", "unassigned", "unknown", "na"}
+    keep = ~batch.str.casefold().isin(missing).values
+    if label_key:
+        keep &= ~adata.obs[label_key].astype(str).str.casefold().isin(missing).values
+    sample, usable = None, int(keep.sum())
+    if usable > int(spec.get("max_cells") or 100_000):
+        rng = np.random.default_rng(0)
+        picked = np.sort(rng.choice(np.flatnonzero(keep), int(spec["max_cells"]), replace=False))
+        keep = np.zeros(n_input, dtype=bool)
+        keep[picked] = True
+        sample = int(keep.sum())
+    adata = adata[keep].copy()
+    if adata.obs[spec["batch_key"]].astype(str).nunique() < 2:
+        raise ValueError("批次列在保留的细胞里只有一个取值，无法评估批次效应。")
+    keys = [k for k in spec["embeddings"] if k in adata.obsm]
+    if not keys:
+        raise ValueError("文件里没有要评估的嵌入。")
+    reference = spec.get("reference") if spec.get("reference") in adata.obsm else None
+    for key in set(keys) | ({reference} - {None}):
+        adata.obsm[key] = np.asarray(adata.obsm[key], dtype=np.float32)
+    jobs = max(1, min(8, os.cpu_count() or 1, int(os.environ.get("SLURM_CPUS_PER_TASK") or 8)))
+    batches = adata.obs[spec["batch_key"]].astype(str).values
+    results, kinds = {key: {} for key in keys}, {}
+    if label_key:
+        # The official pipeline, with only the chosen metrics switched on.
+        import dataclasses
+
+        wanted = {"bras": "scib_batch" in chosen, "ilisi_knn": "ilisi" in chosen, "kbet_per_label": "kbet" in chosen,
+                  "graph_connectivity": "scib_batch" in chosen,
+                  "pcr_comparison": "scib_batch" in chosen and reference is not None}
+        # Switch every field off that is not asked for: newer scib-metrics adds metrics (e.g. sbee, 0.6) that
+        # older ones (0.5.10 on C4) do not know.
+        batch_metrics = BatchCorrection(**{field.name: wanted.get(field.name, False)
+                                           for field in dataclasses.fields(BatchCorrection)})
+        bio_metrics = BioConservation() if "bio" in chosen else None
+        if not any(vars(batch_metrics).values()):
+            batch_metrics = None
+        if batch_metrics is not None or bio_metrics is not None:
+            bench = Benchmarker(adata, batch_key=spec["batch_key"], label_key=label_key, embedding_obsm_keys=keys,
+                                pre_integrated_embedding_obsm_key=reference or keys[0], bio_conservation_metrics=bio_metrics,
+                                batch_correction_metrics=batch_metrics, n_jobs=jobs, progress_bar=False)
+            bench.benchmark()
+            table = bench.get_results(min_max_scale=False)
+            kinds = table.loc["Metric Type"].to_dict() if "Metric Type" in table.index else {}
+            scores = table.drop(index="Metric Type", errors="ignore")
+            for key, row in scores.iterrows():
+                results[key] = {metric: (None if value != value else float(value)) for metric, value in row.items()}
+    elif chosen & {"ilisi", "kbet"}:
+        # No cell-type column: iLISI on 90 neighbours as in the Benchmarker, and kBET over all cells
+        # (scib_metrics.kbet) instead of per cell type.
+        from scib_metrics.nearest_neighbors import pynndescent
+
+        for key in keys:
+            neighbours = pynndescent(adata.obsm[key], n_neighbors=90, random_state=0, n_jobs=jobs)
+            if "ilisi" in chosen:
+                results[key]["iLISI"] = float(scib_metrics.ilisi_knn(neighbours.subset_neighbors(n=90), batches))
+                kinds["iLISI"] = "Batch correction"
+            if "kbet" in chosen:
+                results[key]["KBET"] = float(scib_metrics.kbet(neighbours.subset_neighbors(n=50), batches)[0])
+                kinds["KBET"] = "Batch correction"
+    if "pcr" in chosen:
+        for key in keys:
+            try:
+                results[key]["PCR batch variance"] = float(principal_component_regression(adata.obsm[key], batches, categorical=True))
+            except ValueError as exc:
+                results[key]["PCR batch variance"] = None
+                results[key]["PCR error"] = str(exc)
+    write_json(run_dir / "result.json", {
+        "state": "completed", "n_cells": int(adata.n_obs), "n_input": n_input, "subsampled": sample,
+        "left_out": n_input - usable,
+        "metric_types": {k: str(v) for k, v in kinds.items()}, "scores": results, "embeddings": keys,
+        "reference": reference,
+        "n_batches": int(adata.obs[spec["batch_key"]].astype(str).nunique()),
+        "n_labels": int(adata.obs[label_key].astype(str).nunique()) if label_key else 0, "metrics": sorted(chosen),
+        "versions": {name: importlib.metadata.version(dist) for name, dist in
+                     (("scib_metrics", "scib-metrics"), ("scanpy", "scanpy"), ("umap", "umap-learn"), ("jax", "jax"))}})
+
+
+def compute(run_dir):
+    """Inside the job: both baseline2 classifiers on the uploaded file, one TSV of per-cell predictions."""
+    record = read_json(run_dir / "plan.json")
+    if record.get("analysis") == "batch":
+        return compute_batch(run_dir, record)
+    if record.get("analysis") == "doublets":
+        return compute_doublets(run_dir, record)
+    if record.get("analysis") == "embedding":
+        return compute_embedding(run_dir, record)
+    from zmap.predict.baseline2 import predict_baseline2
+
+    layer = record.get("count_layer") or None
+    outputs, coverage = {}, {}
+    for key, model in MODELS:
+        pred, hvg = predict_baseline2(run_dir / "input.h5ad", model=model, count_layer=layer, device="cpu")
+        outputs[key] = pred
+        present = hvg["is_present"].astype(bool) if "is_present" in hvg else None
+        coverage[key] = {"hvg_present": int(present.sum()), "hvg_total": int(len(present))} if present is not None else {}
+        coverage[key]["threshold"] = pred.attrs.get("zmap_baseline2", {}).get("threshold")
+        coverage[key]["count_layer"] = pred.attrs.get("zmap_baseline2", {}).get("count_layer")
+    cells, tissue = outputs["celltype"], outputs["tissue"].set_index("cell_id")
+    rows = []
+    for row in cells.itertuples(index=False):
+        other = tissue.loc[row.cell_id] if row.cell_id in tissue.index else None
+        rows.append([row.cell_id, row.pred_label, f"{row.pred_max_proba:.4f}", row.pred_label_thr,
+                     other.pred_label if other is not None else "", f"{other.pred_max_proba:.4f}" if other is not None else "",
+                     other.pred_label_thr if other is not None else "", row.pred_time, f"{row.pred_time_prob:.4f}",
+                     row.pred_stage, f"{row.pred_stage_prob:.4f}"])
+    columns = list(COLUMNS)
+    extra = {"state": "completed", "n_cells": len(rows), "coverage": coverage}
+    if record.get("projection"):
+        try:
+            xy, info = project(run_dir, layer, [row[0] for row in rows])
+            columns += ["umap_x", "umap_y"]
+            rows = [row + [f"{x:.5f}", f"{y:.5f}"] for row, (x, y) in zip(rows, xy)]
+            extra["projection"] = info
+        except Exception as exc:                      # labels are still useful without the map
+            extra["projection"] = {"error": f"{type(exc).__name__}: {exc}"[-1200:]}
+    clean = lambda value: str(value).replace("\t", " ").replace("\n", " ")
+    text = "\t".join(columns) + "\n" + "".join("\t".join(clean(v) for v in row) + "\n" for row in rows)
+    (run_dir / "predictions.tsv.gz").write_bytes(gzip.compress(text.encode("utf-8")))
+    write_json(run_dir / "result.json", extra)
+
+
+def project(run_dir, layer, cell_ids, background=60000):
+    """zmap-tools encoder + the prefit ZMAP UMAP reducer → query coordinates, plus a reference background sample
+    taken from the reducer's own embedding (so both are in exactly the same space)."""
+    import anndata as ad
+    import numpy as np
+    from zmap.predict import encoder_pipeline as enc
+
+    adata = ad.read_h5ad(run_dir / "input.h5ad")
+    adata.obs_names = adata.obs_names.astype(str)
+    enc.apply_encoder(adata, layer_key=layer or "X", device="cpu")
+    enc.zmap_projection(adata, out_umap_key="X_umap_zmap")
+    xy = np.asarray(adata.obsm["X_umap_zmap"], dtype=float)[:, :2]
+    order = adata.obs_names.get_indexer(cell_ids)
+    if (order < 0).any():
+        raise ValueError("投影结果和预测的细胞编号对不上。")
+    info = {k: v for k, v in adata.uns.get("zmap_projection", {}).items() if isinstance(v, (str, int, float))}
+    info.update({f"encoder_{k}": v for k, v in adata.uns.get("zmap_encoder", {}).items() if isinstance(v, (str, int, float))})
+
+    reducer_path, _ = enc._resolve_umap_reducer_path(None)
+    reducer, _ = enc._load_umap_reducer_with_compat(reducer_path, mmap_mode="r")
+    embedding = np.asarray(reducer.embedding_, dtype=np.float32)
+    pick = np.sort(np.random.default_rng(0).choice(len(embedding), min(background, len(embedding)), replace=False))
+    names, codes = np.asarray([], dtype=object), np.full(len(pick), -1, dtype=np.int16)
+    try:                                              # labels only when the reference UMAP is the reducer's embedding
+        ref_path, _ = enc._resolve_ref_h5ad_path()
+        if ref_path is not None:
+            import h5py
+
+            with h5py.File(ref_path, "r") as ref:
+                umap = ref["obsm/X_umap"]
+                if umap.shape[0] == len(embedding) and np.allclose(umap[pick[:200], :2], embedding[pick[:200], :2], atol=1e-3):
+                    labels = ref["obs/ZMAP_CellType"]
+                    names = np.asarray([v.decode() if isinstance(v, bytes) else str(v) for v in labels["categories"][:]], dtype=object)
+                    codes = np.asarray(labels["codes"][:], dtype=np.int16)[pick]
+                    info["background_labels"] = "ZMAP_CellType"
+    except Exception as exc:
+        info["background_labels_error"] = f"{type(exc).__name__}: {exc}"[-300:]
+    np.savez_compressed(run_dir / "background.npz", x=embedding[pick, 0], y=embedding[pick, 1], codes=codes,
+                        names=np.asarray(names, dtype=str))
+    info["background_cells"] = int(len(pick))
+    info["reference_cells"] = int(len(embedding))
+    return xy[order], info
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--plan", action="store_true")
+    mode.add_argument("--receive")
+    mode.add_argument("--submit")
+    mode.add_argument("--run-id")
+    mode.add_argument("--fetch")
+    mode.add_argument("--compute", type=Path)
+    parser.add_argument("--sha256", default="")
+    parser.add_argument("--size", type=int, default=0)
+    parser.add_argument("--name", default="")
+    parser.add_argument("--count-layer", default="")
+    parser.add_argument("--tools-python", default="")
+    parser.add_argument("--partition", default="")
+    parser.add_argument("--projection", action="store_true")
+    parser.add_argument("--analysis", default="annotate", choices=("annotate", "doublets", "embedding", "batch"))
+    parser.add_argument("--batch", default="")
+    parser.add_argument("--embedding", default="")
+    parser.add_argument("--methods", default="")
+    parser.add_argument("--sample-key", default="")
+    parser.add_argument("--rscript", default="")
+    args = parser.parse_args()
+    code = globals().get("SCRIPT_SOURCE") or Path(__file__).read_bytes()
+    if args.compute:
+        try:
+            compute(args.compute)
+        except Exception as exc:
+            write_json(args.compute / "failure.json", {"state": "blocked", "message": f"{type(exc).__name__}: {exc}"[-1500:]})
+            raise
+        return
+    try:
+        run_id = args.receive or args.submit or args.run_id or args.fetch
+        if run_id is not None and not RUN_ID.fullmatch(run_id):
+            raise ValueError("ZMAP 注释作业编号无效。")
+        if args.plan:
+            reply = plan(args, code)
+        elif args.receive:
+            reply = receive(args.receive, globals().get("INPUT_STREAM") or sys.stdin.buffer)
+        elif args.submit:
+            record = plan(args, code) if not (RUNS / args.submit / "plan.json").is_file() else read_json(RUNS / args.submit / "plan.json")
+            if record["run_id"] != args.submit:
+                raise ValueError("作业编号与文件不一致。")
+            reply = submit(args.submit, record, code)
+        elif args.fetch:
+            reply = fetch(RUNS / args.fetch)
+        else:
+            reply = status(RUNS / args.run_id)
+    except (ValueError, KeyError, FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        reply = {"state": "blocked", "message": str(exc) or "C4 上缺少所需文件。"}
+    print(json.dumps(reply, ensure_ascii=False, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

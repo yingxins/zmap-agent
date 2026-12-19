@@ -1,0 +1,39 @@
+// 同一个问题的不同说法。每一组的第一句是现有规则能识别的写法，后面是日常的换种说法。
+// 都是本机代码能直接算出的问题：理想情况下应全部由确定性路径回答，不需要模型。
+// 运行：python3 eval/run_eval.py --cases eval/paraphrases.jsonl
+{"id":"para-cells-1","tags":["paraphrase","cells"],"upload":"haley","text":"这个文件有多少细胞","expect":{"route":"metadata.*","contains":["838"]}}
+{"id":"para-cells-2","tags":["paraphrase","cells"],"upload":"haley","text":"细胞数是多少","expect":{"route":"metadata.*","contains":["838"]}}
+{"id":"para-cells-3","tags":["paraphrase","cells"],"upload":"haley","text":"一共几个细胞","expect":{"route":"metadata.*","contains":["838"]}}
+{"id":"para-cells-4","tags":["paraphrase","cells"],"upload":"haley","text":"数据里有多少个 cell","expect":{"route":"metadata.*","contains":["838"]}}
+{"id":"para-cells-5","tags":["paraphrase","cells"],"upload":"haley","text":"总共测了多少细胞","expect":{"route":"metadata.*","contains":["838"]}}
+{"id":"para-cells-6","tags":["paraphrase","cells"],"upload":"haley","text":"n_obs","expect":{"route":"metadata.*","contains":["838"]}}
+{"id":"para-samples-1","tags":["paraphrase","samples"],"upload":"haley","text":"有几个样本","expect":{"route":"metadata.*","contains":["6 个"]}}
+{"id":"para-samples-2","tags":["paraphrase","samples"],"upload":"haley","text":"这些细胞总共来自几份样本","expect":{"route":"metadata.*","contains":["6 个"]}}
+{"id":"para-samples-3","tags":["paraphrase","samples"],"upload":"haley","text":"样本数","expect":{"route":"metadata.*","contains":["6 个"]}}
+{"id":"para-samples-4","tags":["paraphrase","samples"],"upload":"haley","text":"一共几个 sample","expect":{"route":"metadata.*","contains":["6 个"]}}
+{"id":"para-samples-5","tags":["paraphrase","samples"],"upload":"haley","text":"数据由几个样本组成","expect":{"route":"metadata.*","contains":["6 个"]}}
+{"id":"para-samples-6","tags":["paraphrase","samples"],"upload":"haley","text":"sample 有多少种","expect":{"route":"metadata.*","contains":["6 个"]}}
+{"id":"para-group-1","tags":["paraphrase","group"],"upload":"haley","text":"每个处理组各有多少细胞","expect":{"route":"metadata.*","contains":["RA 413","WT 425"]}}
+{"id":"para-group-2","tags":["paraphrase","group"],"upload":"haley","text":"WT 和 RA 各多少细胞","expect":{"route":"metadata.*","contains":["413","425"]}}
+{"id":"para-group-3","tags":["paraphrase","group"],"upload":"haley","text":"按 condition 统计细胞数","expect":{"route":"metadata.*","contains":["413","425"]}}
+{"id":"para-group-4","tags":["paraphrase","group"],"upload":"haley","text":"RA 组有多少细胞","expect":{"route":"metadata.*","contains":["413"]}}
+{"id":"para-group-5","tags":["paraphrase","group"],"upload":"haley","text":"WT 的细胞数","expect":{"route":"metadata.*","contains":["425"]}}
+{"id":"para-group-6","tags":["paraphrase","group"],"upload":"haley","text":"两组分别有几个细胞","expect":{"route":"metadata.*","contains":["413","425"]}}
+{"id":"para-hvg-1","tags":["paraphrase","hvg"],"upload":"haley","text":"有多少高变基因","expect":{"route":"metadata.*","contains":["2,000"]}}
+{"id":"para-hvg-2","tags":["paraphrase","hvg"],"upload":"haley","text":"HVG 数量","expect":{"route":"metadata.*","contains":["2,000"]}}
+{"id":"para-hvg-3","tags":["paraphrase","hvg"],"upload":"haley","text":"选了多少个高变","expect":{"route":"metadata.*","contains":["2,000"]}}
+{"id":"para-hvg-4","tags":["paraphrase","hvg"],"upload":"haley","text":"highly_variable 为 True 的基因有几个","expect":{"route":"metadata.*","contains":["2,000"]}}
+{"id":"para-hvg-5","tags":["paraphrase","hvg"],"upload":"haley","text":"how many HVGs","expect":{"route":"metadata.*","contains":["2,000"]}}
+{"id":"para-hvg-6","tags":["paraphrase","hvg"],"upload":"haley","text":"高可变基因有多少","expect":{"route":"metadata.*","contains":["2,000"]}}
+{"id":"para-doublet-1","tags":["paraphrase","doublet"],"upload":"haley","text":"哪些细胞的 obs.predicted_doublets = True","expect":{"route":"metadata.*","contains":["36"]}}
+{"id":"para-doublet-2","tags":["paraphrase","doublet"],"upload":"haley","text":"predicted_doublets 有多少个 True","expect":{"route":"metadata.*","contains":["36"]}}
+{"id":"para-doublet-3","tags":["paraphrase","doublet"],"upload":"haley","text":"有多少双细胞","expect":{"route":"metadata.*","contains_any":["36","多列 doublet"]}}
+{"id":"para-doublet-4","tags":["paraphrase","doublet"],"upload":"haley","text":"doublet 数量","expect":{"route":"metadata.*","contains_any":["36","多列 doublet"]}}
+{"id":"para-doublet-5","tags":["paraphrase","doublet"],"upload":"haley","text":"被标成 doublet 的细胞有几个","expect":{"route":"metadata.*","contains_any":["36","多列 doublet"]}}
+{"id":"para-doublet-6","tags":["paraphrase","doublet"],"upload":"haley","text":"RA 组有多少个双细胞","expect":{"route":"metadata.*","contains_any":["16","多列 doublet"]}}
+{"id":"para-gene-1","tags":["paraphrase","gene"],"upload":"haley","text":"cdx4 是高变基因吗","expect":{"route":"metadata.*","contains":["True"]}}
+{"id":"para-gene-2","tags":["paraphrase","gene"],"upload":"haley","text":"cdx4 算 HVG 吗","expect":{"route":"metadata.*","contains":["True"]}}
+{"id":"para-gene-3","tags":["paraphrase","gene"],"upload":"haley","text":"cdx4 的 highly_variable","expect":{"route":"metadata.*","contains":["True"]}}
+{"id":"para-gene-4","tags":["paraphrase","gene"],"upload":"haley","text":"cdx4 有没有被选为高变","expect":{"route":"metadata.*","contains":["True"]}}
+{"id":"para-gene-5","tags":["paraphrase","gene"],"upload":"haley","text":"is cdx4 highly variable","expect":{"route":"metadata.*","contains":["True"]}}
+{"id":"para-gene-6","tags":["paraphrase","gene"],"upload":"haley","text":"cdx4 在高变基因里吗","expect":{"route":"metadata.*","contains":["True"]}}

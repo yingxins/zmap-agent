@@ -1,0 +1,49 @@
+.zmap-plot { margin:10px 0 0; padding:16px; border:1px solid #d5e4e7; border-radius:14px; background:#fff; color:#173445; }
+.zmap-plot-header h3 { margin:0; font-size:20px; font-weight:680; letter-spacing:-.02em; }
+.zmap-plot-meta { margin:4px 0 0; color:#536c78; font-size:13px; }
+.zmap-plot-reading { margin:10px 0 0; font-size:14px; }
+.zmap-plot-reading:empty { display:none; }
+.zmap-plot-controls,.zmap-plot-views { display:flex; align-items:end; flex-wrap:wrap; gap:8px 12px; margin-top:10px; }
+.zmap-plot-controls:empty,.zmap-plot-views:empty { display:none; }
+.zmap-plot-controls label { display:grid; gap:3px; font-size:12px; font-weight:580; margin:0; }
+.zmap-plot-controls select,.zmap-plot-views button { max-width:100%; font:inherit; color:inherit; padding:6px 9px; border:1px solid #cddde0; border-radius:7px; background:#fff; }
+.zmap-plot-views button { font-size:14px; cursor:pointer; }
+.zmap-plot-views button[aria-pressed="true"] { background:#e8f4f0; color:#176453; border-color:#a0c9bd; font-weight:650; }
+.zmap-plot-host { min-width:0; width:100%; margin-top:6px; }
+.zmap-plot-controls input { width:9em; font:inherit; color:inherit; padding:6px 9px; border:1px solid #cddde0; border-radius:7px; background:#fff; }
+.zmap-plot-action { font:inherit; font-size:14px; padding:7px 12px; border:1px solid #a0c9bd; border-radius:7px; background:#e8f4f0; color:#176453; font-weight:620; cursor:pointer; }
+.zmap-plot-action:disabled { opacity:.55; cursor:not-allowed; }
+.zmap-plot-counts { margin:8px 0 0; font-size:14px; font-weight:560; color:#7c2d12; }
+.zmap-official-image { display:block; width:100%; max-width:760px; height:auto; margin:10px auto; }
+.zmap-plot-host a { color:#176453; font-size:13px; }
+@media (max-width:580px) { .zmap-plot { padding:10px; } .zmap-plot-header h3 { font-size:18px; } }
+
+.zmap-plot-table { border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+.zmap-plot-table th, .zmap-plot-table td { border: 1px solid #d2dee0; padding: 4px 10px; text-align: right; }
+.zmap-plot-table th:first-child, .zmap-plot-table td:first-child { text-align: left; }
+
+/* Gene panels and side-by-side comparison */
+.zmap-panel-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.zmap-panel-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.zmap-panel { border: 1px solid #e5eef0; border-radius: 8px; padding: 6px; min-width: 0; }
+.zmap-panel-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.zmap-panel-head strong { font-size: 14px; }
+.zmap-panel-remove { margin-left: auto; border: 0; background: transparent; font-size: 18px; line-height: 1; cursor: pointer; color: #536c78; }
+.zmap-panel-remove:hover { color: #c2410c; }
+.zmap-plot-note { font-size: 13px; color: #173445; margin: 6px 0; }
+.zmap-chip-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.zmap-chip-row .zmap-plot-action { font-size:13px; padding:5px 10px; }
+.zmap-plot-action-quiet { background:#fff; font-weight:500; }
+.zmap-chip-rows { display:grid; gap:6px; margin-top:8px; }
+.zmap-chip-rows .zmap-chip-row { margin-top:0; align-items:center; }
+.zmap-chip-label { font-size:13px; color:#5b6b70; min-width:5.5em; }
+
+.zmap-feedback { display:flex; gap:6px; align-items:center; margin-top:6px; flex-wrap:wrap; }
+.zmap-feedback input { flex:1 1 220px; min-width:0; font:inherit; font-size:13px; padding:3px 6px; }
+.zmap-feedback button { font-size:12px; padding:2px 8px; }
+.zmap-feedback-button { background:none; border:none; color:#888; text-decoration:underline; cursor:pointer; padding:0; }
+.zmap-feedback-button:hover { color:#c0392b; }
+
+.zmap-following { display:flex; gap:8px; align-items:center; font-size:12px; color:#888; margin-bottom:4px; }
+.zmap-following button { font-size:12px; padding:0 6px; background:none; border:1px solid #ccc; border-radius:4px; color:#666; cursor:pointer; }
+.zmap-following button:hover { color:#c0392b; border-color:#c0392b; }

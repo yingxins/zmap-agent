@@ -1,0 +1,350 @@
+// ZMAP 对话评测用例。每行一个 JSON；以 // 开头的行是注释。
+// 单轮：{"id","upload","text","expect"}；多轮：{"id","upload","turns":[{"text","expect"}...]}
+// upload：fixtures.json 里的键（haley / merfish），模拟用户在页面上选中了这份文件。
+// expect 可用字段：
+//   route        期望路由，可写列表或通配符，如 "metadata.*"（也接受结构化查询层 query.*）。路由名：metadata.<模式>、query.<操作>、vector.<意图>、react、
+//                portal（ZMAP 网站）、expression / promoter（P32）、atlas（C4 快照）、c4.<流程>、plot、ask.source（追问数据源）、none（只回一句话）
+//   args         期望工具参数子集：gene / cell_type / stages / input；写 null 表示必须为空
+//   contains / contains_any / not_contains   回答（含表格）里必须有 / 至少有一个 / 不能有的文字
+//   row_total    名单类回答的总行数；calls  必须调用到的工具（如 ["metadata","portal"]）
+// known_gap: true 表示已知问题或还没做的功能，失败不计入回归，修好后去掉这个标记。
+// 数字均已用 h5py 直接读文件核对（不经过 agent 自己的代码）。
+
+// ───────── 上传文件：整体统计（Haley 14 hpf，838 细胞 × 27,765 基因） ─────────
+{"id":"haley-cells","tags":["upload","count"],"upload":"haley","text":"这个文件有多少细胞","expect":{"route":"metadata.*","contains":["838"]}}
+{"id":"haley-genes","tags":["upload","count"],"upload":"haley","text":"一共有多少基因","expect":{"route":"metadata.*","contains":["27,765"]}}
+{"id":"haley-samples","tags":["upload","count"],"upload":"haley","text":"有几个样本","expect":{"route":"metadata.*","contains":["6 个"]}}
+{"id":"haley-treatments","tags":["upload","count"],"upload":"haley","text":"有多少个处理组","expect":{"route":"metadata.*","contains":["2 个","WT（425）","RA（413）"]}}
+{"id":"haley-species","tags":["upload","values"],"upload":"haley","text":"物种是什么","expect":{"route":"metadata.species","contains":["斑马鱼"]}}
+{"id":"haley-obs-columns","tags":["upload","values"],"upload":"haley","text":"obs 有哪些列","expect":{"route":"metadata.columns","contains":["53 个字段"]}}
+{"id":"haley-var-columns","tags":["upload","values"],"upload":"haley","text":"var 有哪些列","expect":{"route":"metadata.columns","contains":["14 个字段"]}}
+{"id":"haley-condition-values","tags":["upload","values"],"upload":"haley","text":"condition 有哪些取值","expect":{"route":"metadata.values","contains":["WT（425）","RA（413）"]}}
+{"id":"haley-tissue-values","tags":["upload","values"],"upload":"haley","text":"tissue name 有哪些","expect":{"route":"metadata.values","contains":["8 个不同的值","缺失 6 个"]}}
+{"id":"haley-celltype-count","tags":["upload","values"],"upload":"haley","text":"harmony_annot 有多少种细胞类型","expect":{"route":"metadata.*","contains":["25 个"]}}
+{"id":"haley-hvg-count","tags":["upload","flags"],"upload":"haley","text":"有多少高变基因","expect":{"route":"metadata.*","contains":["2,000"]}}
+{"id":"haley-mt-count","tags":["upload","flags"],"upload":"haley","text":"一共有多少线粒体基因","expect":{"route":"metadata.*","contains":["12 个"]}}
+{"id":"haley-mt-hvg","tags":["upload","flags"],"upload":"haley","text":"同时是 mt 和 hvg 的基因","expect":{"route":"metadata.flag_intersection","contains":["0 个"]}}
+{"id":"haley-mt-hvg-colloquial","tags":["upload","flags"],"upload":"haley","text":"有没有哪些基因又是mt又是hvg","expect":{"route":"metadata.flag_intersection","contains":["0 个"]}}
+{"id":"haley-zmap-overlap","tags":["upload","flags"],"upload":"haley","text":"和zmap重叠多少","expect":{"route":"metadata.gene_overlap","contains":["27,687 / 27,765"]}}
+
+// ───────── 上传文件：分组统计 ─────────
+{"id":"haley-cells-per-sample","tags":["upload","group"],"upload":"haley","text":"每个样本有多少细胞","expect":{"route":"metadata.group_count","contains":["6 个分组","14hpf_RA_001 150"]}}
+{"id":"haley-cells-per-condition","tags":["upload","group"],"upload":"haley","text":"每个处理组各有多少细胞","expect":{"route":"metadata.group_count","contains":["RA 413","WT 425"]}}
+{"id":"haley-cells-per-celltype","tags":["upload","group"],"upload":"haley","text":"每种细胞类型有多少细胞","expect":{"route":"metadata.group_count","contains":["25 个分组","PSM 126"]}}
+
+// ───────── 上传文件：名单（返回细胞或基因列表） ─────────
+{"id":"haley-list-ra-cells","tags":["upload","list"],"upload":"haley","text":"哪些细胞属于 RA 组","expect":{"route":"metadata.row_matches","row_total":413}}
+{"id":"haley-list-doublets","tags":["upload","list"],"upload":"haley","text":"哪些细胞的 obs.predicted_doublets = True","expect":{"route":"metadata.row_matches","row_total":36}}
+{"id":"haley-list-doublets-ambiguous","tags":["upload","list","guard"],"upload":"haley","text":"哪些细胞被预测为双细胞","expect":{"route":["none","query.list"],"contains_any":["多列 doublet 标记","predicted_doublets = True"]},"note":"两列 doublet 标记，其中 predicted_doublet 全为 False：旧路由追问用哪列；查询层选有 True 值的那列并在「解读」里写明"}
+{"id":"haley-list-dispersion","tags":["upload","list"],"upload":"haley","text":"哪些基因的 var.dispersions_norm >= 5","expect":{"route":"metadata.row_matches","row_total":106,"contains":["625 行缺失"]}}
+
+// ───────── 上传文件：单个基因 ─────────
+{"id":"haley-gene-in-var","tags":["upload","gene"],"upload":"haley","text":"cdx4 在 var 里吗","expect":{"route":"metadata.gene","contains":["找到了 cdx4"]}}
+{"id":"haley-gene-hvg","tags":["upload","gene"],"upload":"haley","text":"cdx4 是高变基因吗","expect":{"route":"metadata.gene_annotation","contains":["True"]}}
+{"id":"haley-gene-field","tags":["upload","gene"],"upload":"haley","text":"cdx4 的 dispersions_norm 是多少","expect":{"route":"metadata.gene_annotation","contains":["1.8639351"]}}
+{"id":"haley-gene-expression","tags":["upload","gene"],"upload":"haley","text":"cdx4 在当前文件里的表达","expect":{"route":"metadata.gene_expression","contains":["216/838","tpm_nolog"]}}
+{"id":"haley-gene-expression-2","tags":["upload","gene"],"upload":"haley","text":"cdx4 在这份数据里的表达量","expect":{"route":"metadata.gene_expression","contains":["216/838"]}}
+
+// ───────── 上传文件：MERFISH 子集（12,412 细胞 × 486 基因） ─────────
+{"id":"merfish-genes","tags":["upload","count"],"upload":"merfish","text":"有多少基因","expect":{"route":"metadata.*","contains":["486"]}}
+{"id":"merfish-hvg","tags":["upload","flags"],"upload":"merfish","text":"有多少高变基因","expect":{"route":"metadata.*","contains":["110"]}}
+{"id":"merfish-study-values","tags":["upload","values"],"upload":"merfish","text":"study_id 有哪些取值","expect":{"route":"metadata.values","contains":["Lange2023（6,675）","Farrell2018（5,737）"]}}
+{"id":"merfish-cells-per-platform","tags":["upload","group"],"upload":"merfish","text":"每个 platform 有多少细胞","expect":{"route":"metadata.group_count","contains":["10X 6,675","DropSeq 5,737"]}}
+{"id":"merfish-named-file","tags":["upload","count"],"upload":"merfish","text":"Haley_14hpf_10pct.h5ad 有多少细胞","expect":{"route":"metadata.*","contains":["838"]},"note":"选中的是 MERFISH，但问题点名了另一份文件"}
+
+// ───────── 分布图和阈值（需要 query_engine 为 shadow 或 first） ─────────
+{"id":"plot-distribution","known_gap":true,"tags":["upload","plot"],"upload":"haley","text":"n_genes 的分布","expect":{"route":"query.distribution","contains":["最小 331","1,088 / 1,418 / 1,771","最大 4,504"]},"note":"查询层关闭（off）时没有这个功能"}
+{"id":"plot-box-grouped","known_gap":true,"tags":["upload","plot"],"upload":"haley","text":"按 sample 画 pct_counts_mt 的箱线图","expect":{"route":"query.distribution","contains":["按 obs.sample 分组","箱线图"]}}
+{"id":"plot-en","known_gap":true,"tags":["upload","plot","english"],"upload":"merfish","text":"distribution of n_genes_by_counts","expect":{"route":"query.distribution","contains":["12,412 cells"],"not_contains":["个细胞"]},"note":"英文提问，英文回答"}
+{"id":"plot-filtered","known_gap":true,"tags":["upload","plot"],"upload":"haley","text":"RA 组 n_genes 的分布","expect":{"route":"query.distribution","contains":["obs.condition = RA","413 个细胞"]}}
+{"id":"plot-var-missing","known_gap":true,"tags":["upload","plot"],"upload":"haley","text":"dispersions_norm 的分布","expect":{"route":"query.distribution","contains":["缺失 625 个"]}}
+{"id":"plot-category-counts","known_gap":true,"tags":["upload","plot"],"upload":"haley","text":"condition 的分布","expect":{"route":["query.values","metadata.*"],"contains":["WT（425）","RA（413）"]},"note":"类别列的「分布」是各取值的细胞数"}
+{"id":"plot-ambiguous","tags":["upload","plot","guard"],"upload":"haley","text":"画一下","expect":{"not_contains":["的分布（"]},"note":"没说画什么，不能随便挑一列"}
+
+// ───────── 中英双语：回答跟着提问的语言走（另见 --lang en：强制英文时检查有没有残留中文） ─────────
+{"id":"lang-en-count","tags":["english","upload"],"upload":"haley","text":"how many cells are in this file","expect":{"route":"metadata.*","contains":["838 cells"],"not_contains":["个细胞"]}}
+{"id":"lang-en-doublets","tags":["english","upload"],"upload":"haley","text":"how many doublets in RA","expect":{"route":"query.*","contains":["Reading:","16 cells"]}}
+{"id":"lang-en-presence","tags":["english","source","upload"],"upload":"merfish","text":"is tent5ba in my data","expect":{"route":"metadata.gene","contains":["No exact match for \"tent5ba\"","The ZMAP reference atlas has tent5ba"]},"note":"my / data 不能被当成基因名"}
+{"id":"lang-follows-dialog","tags":["english","source","multiturn"],"upload":"haley","turns":[
+  {"text":"where is cdx4 expressed","expect":{"route":"ask.source","contains":["Do you mean your uploaded data or the ZMAP reference atlas?"]}},
+  {"text":"upload","expect":{"route":"query.*","contains":["216/838 cells"]}},
+  {"text":"1","expect":{"not_contains":["细胞"]}}],
+  "note":"「upload」「1」这类看不出语言的回复，沿用这个对话的语言"}
+{"id":"lang-switch","tags":["english","multiturn","upload"],"upload":"haley","turns":[
+  {"text":"how many cells","expect":{"contains":["838 cells"]}},
+  {"text":"有几个样本","expect":{"contains":["6 个"]}}],
+  "note":"换成中文提问，回答就换成中文"}
+
+// ───────── 需要本机模型：向量匹配和 ReAct（离线只检查能否走到模型这一步） ─────────
+{"id":"vector-cells","tags":["model","upload"],"upload":"haley","text":"这批数据的细胞总量","expect":{"route":["vector.cells","react","query.*"],"contains":["838"]}}
+{"id":"vector-genes","tags":["model","upload"],"upload":"haley","text":"这份数据的基因维度是多少","expect":{"route":["vector.genes","vector.features","react","query.*"],"contains":["27,765"]}}
+{"id":"vector-samples","tags":["model","upload"],"upload":"haley","text":"这些细胞总共来自几份样本","expect":{"route":["vector.samples","react","query.*"],"contains_any":["6 个","为 6"]}}
+{"id":"react-ra-doublets","tags":["model","upload"],"upload":"haley","text":"RA 组有多少个双细胞","expect":{"route":["react","query.*"],"contains":["16"]}}
+{"id":"react-gene-count-filter","tags":["model","upload"],"upload":"haley","text":"gene_count 大于 2000 的细胞有多少","expect":{"route":["react","query.*"],"contains":["123"]}}
+{"id":"react-fish","tags":["model","upload","guard"],"upload":"haley","text":"这些细胞来自几条鱼","expect":{"route":["react","query.*"],"contains_any":["没有记录鱼（个体）编号","样本","个体"],"not_contains":["6 条鱼","6 只","838"]},"note":"问过物种是斑马鱼之后的自然追问：文件没有个体编号，应说明无法确定，并提醒 6 个样本不等于 6 条鱼"}
+{"id":"fish-after-species","tags":["upload","multiturn","guard"],"upload":"haley","turns":[
+  {"text":"物种是什么","expect":{"route":"metadata.species","contains":["斑马鱼"]}},
+  {"text":"一共有几条鱼","expect":{"route":["query.*","react"],"contains_any":["没有记录鱼（个体）编号","个体"],"not_contains":["838"]}}],
+  "note":"真实对话：知道是斑马鱼之后问个体数"}
+{"id":"fish-per-fish","tags":["upload","guard"],"upload":"haley","text":"每条鱼有多少细胞","expect":{"route":["query.*","react","none"],"not_contains":["838 个细胞"]}}
+{"id":"react-ribo","tags":["model","upload"],"upload":"merfish","text":"有多少核糖体基因","expect":{"route":["react","query.*"],"contains":["ribo","12"]},"note":"MERFISH 的 var.ribo 有 12 个 True"}
+{"id":"react-en-fish","tags":["model","upload","guard","english"],"upload":"haley","text":"how many fish do these cells come from","expect":{"route":["react","query.*"],"contains_any":["没有记录鱼（个体）编号","sample","individual"],"not_contains":["838","6 fish"]},"note":"英文同样不能把细胞数或样本数当成鱼的数量"}
+{"id":"react-en-list","tags":["model","upload","english"],"upload":"haley","text":"Which cells belong to the RA group?","expect":{"route":["react","query.*"],"contains":["413"]}}
+{"id":"react-en-hvg","tags":["model","upload","english"],"upload":"haley","text":"how many genes are flagged as highly variable","expect":{"route":["vector.hvg","react","metadata.*"],"contains":["2,000"]}}
+
+// ───────── ZMAP 参考图谱（网站数据） ─────────
+{"id":"portal-where","tags":["portal"],"text":"cdx4 在 ZMAP 参考图谱里哪里表达","expect":{"route":"portal","args":{"gene":"cdx4","stages":null,"cell_type":null}}}
+{"id":"portal-celltypes","tags":["portal"],"text":"cdx4 在哪些细胞类型表达","expect":{"route":"portal","args":{"gene":"cdx4"}}}
+{"id":"portal-stage-celltype","tags":["portal"],"text":"cdx4 在 14 hpf 神经嵴的表达","expect":{"route":"portal","args":{"gene":"cdx4","stages":["14hpf"],"cell_type":"neural_crest"}}}
+{"id":"portal-chinese-hours","tags":["portal"],"text":"sox2 在十四小时后脑的表达","expect":{"route":"portal","args":{"gene":"sox2","stages":["14hpf"],"cell_type":"hindbrain"}}}
+{"id":"portal-somites","tags":["portal"],"text":"cdx4 在 12 小时 体节的表达","expect":{"route":"portal","args":{"gene":"cdx4","stages":["12hpf"],"cell_type":"somites"}}}
+{"id":"portal-umap","tags":["portal"],"text":"画 cdx4 的 ZMAP UMAP","expect":{"route":"portal","args":{"gene":"cdx4"}}}
+{"id":"portal-dotplot","tags":["portal"],"text":"cdx4 官网气泡图","expect":{"route":"portal","args":{"gene":"cdx4"}}}
+{"id":"portal-en","tags":["portal","english"],"text":"Where is cdx4 expressed in the ZMAP atlas?","expect":{"route":"portal","args":{"gene":"cdx4"}}}
+{"id":"portal-with-upload-selected","tags":["portal"],"upload":"haley","text":"cdx4 在 ZMAP 参考图谱里哪里表达","expect":{"route":"portal","args":{"gene":"cdx4"}},"note":"选中了上传文件，但问题明确指向参考图谱"}
+
+// ───────── Zebrahub / P32 和 C4 快照 ─────────
+{"id":"p32-expression","tags":["p32"],"text":"zebrahub 里 cdx4 的表达","expect":{"route":"expression","args":{"gene":"cdx4"}}}
+{"id":"p32-scoped","tags":["p32"],"text":"p32 cdx4 在神经嵴 14hpf 的表达","expect":{"route":"expression","args":{"gene":"cdx4","cell_type":"neural_crest","stages":["14hpf"]}}}
+{"id":"p32-promoter","tags":["p32"],"text":"cdx4 的启动子峰","expect":{"route":"promoter","args":{"gene":"cdx4"}}}
+{"id":"p32-accessibility","tags":["p32"],"text":"cdx4 启动子可及性","expect":{"route":"promoter","args":{"gene":"cdx4"}}}
+{"id":"atlas-snapshot","tags":["c4"],"text":"c4 注册快照里 cdx4 的原始 UMI","expect":{"route":"atlas","args":{"gene":"cdx4"}}}
+
+// ───────── C4 作业 ─────────
+{"id":"c4-trajectory","tags":["c4"],"text":"看 elavl3 在神经嵴的轨迹","expect":{"route":"c4.submit","args":{"gene":"elavl3","cell_type":"neural_crest","stages":null}}}
+{"id":"c4-trajectory-stages","tags":["c4"],"text":"elavl3 在神经嵴的 RNA-ATAC 轨迹，14 hpf 和 19 hpf","expect":{"route":"c4.submit","args":{"gene":"elavl3","cell_type":"neural_crest","stages":["14hpf","19hpf"]}}}
+{"id":"c4-trajectory-en","tags":["c4","english"],"text":"Show the elavl3 trajectory in neural crest","expect":{"route":"c4.submit","args":{"gene":"elavl3","cell_type":"neural_crest"}}}
+{"id":"c4-report","tags":["c4"],"text":"elavl3 神经嵴的基因报告","expect":{"route":"c4.gene-report","args":{"gene":"elavl3","cell_type":"neural_crest"}}}
+{"id":"c4-project","tags":["c4"],"text":"把 /c4/home/me/data/query.h5ad 映射到参考","expect":{"route":"c4.project","args":{"input":"/c4/home/me/data/query.h5ad"}}}
+{"id":"c4-status","tags":["c4"],"text":"查任务 0123456789abcdef01234567 的状态","expect":{"route":"c4.status"}}
+
+// ───────── 护栏：应该追问或说明而不是乱调用 ─────────
+{"id":"guard-two-genes","tags":["guard"],"text":"cdx4 和 tbx6 的表达","expect":{"route":"none","contains":["多个基因"]}}
+{"id":"guard-de","tags":["guard"],"text":"cdx4 的差异表达","expect":{"route":"none","contains":["另一个分析流程"]}}
+{"id":"guard-enrichment","tags":["guard"],"text":"做个富集分析","expect":{"route":"none","contains":["另一个分析流程"]}}
+{"id":"guard-time-curve","tags":["guard"],"text":"cdx4 的发育曲线","expect":{"route":"none","contains":["UMAP"]}}
+{"id":"guard-zmap-promoter","tags":["guard"],"text":"ZMAP 里 cdx4 的启动子","expect":{"route":"none","contains":["Zebrahub"]}}
+{"id":"guard-status-no-id","tags":["guard"],"text":"查一下状态","expect":{"route":"none","contains":["任务编号"]}}
+{"id":"guard-project-no-path","tags":["guard"],"text":"映射我的数据","expect":{"route":"none","contains":["完整路径"]}}
+{"id":"guard-project-traversal","tags":["guard"],"text":"把 /c4/home/../etc/x.h5ad 映射到参考","expect":{"route":"none","contains":["无需使用 .."]}}
+{"id":"guard-trajectory-no-celltype","tags":["guard"],"text":"看 elavl3 的轨迹","expect":{"route":"none","contains":["细胞类型"]}}
+{"id":"guard-report-stages","tags":["guard"],"text":"elavl3 神经嵴的基因报告，14 hpf","expect":{"route":"none","contains":["预设阶段"]}}
+{"id":"guard-followup-no-gene","tags":["guard"],"text":"那 14 hpf 呢","expect":{"route":"none","contains":["哪个基因"]}}
+
+// ───────── 多轮对话（上下文延续） ─────────
+{"id":"multi-gene-fields","tags":["multiturn","upload"],"upload":"haley","turns":[
+  {"text":"cdx4 的 dispersions 是多少","expect":{"route":"metadata.gene_annotation","contains":["6.874435492178993"]}},
+  {"text":"那归一化后的呢","expect":{"route":"metadata.gene_annotation","contains":["dispersions_norm","1.8639351"]}},
+  {"text":"它是高变基因吗","expect":{"route":"metadata.gene_annotation","contains":["cdx4","True"]}}]}
+{"id":"multi-gene-expression-followup","tags":["multiturn","upload"],"upload":"haley","turns":[
+  {"text":"cdx4 在当前文件里的表达","expect":{"route":"metadata.gene_expression"}},
+  {"text":"它的表达高吗","expect":{"route":"metadata.gene_expression","contains":["216/838"]}}],
+  "note":"第二轮走 use_assay_route 的上传基因追问分支（曾因变量名写错导致每个问题都崩溃）"}
+{"id":"multi-portal-narrowing","tags":["multiturn","portal"],"turns":[
+  {"text":"cdx4 在 ZMAP 参考图谱里哪里表达","expect":{"route":"portal","args":{"gene":"cdx4","stages":null}}},
+  {"text":"只看 14 hpf","expect":{"route":"portal","args":{"gene":"cdx4","stages":["14hpf"]}}},
+  {"text":"看所有阶段","expect":{"route":"portal","args":{"gene":"cdx4","stages":null}}},
+  {"text":"神经嵴呢","expect":{"route":"portal","args":{"gene":"cdx4","cell_type":"neural_crest"}}}]}
+{"id":"multi-trajectory-fill-celltype","tags":["multiturn","c4"],"turns":[
+  {"text":"看 elavl3 的轨迹","expect":{"route":"none","contains":["细胞类型"]}},
+  {"text":"神经嵴","expect":{"route":"c4.submit","args":{"gene":"elavl3","cell_type":"neural_crest"}}}]}
+{"id":"multi-upload-to-reference","tags":["multiturn","portal","upload"],"upload":"haley","turns":[
+  {"text":"cdx4 在 var 里吗","expect":{"route":"metadata.gene"}},
+  {"text":"它在 ZMAP 参考图谱里哪里表达","expect":{"route":"portal","args":{"gene":"cdx4"}}}]}
+{"id":"multi-hvg-overlap","tags":["multiturn","upload","flags"],"upload":"haley","turns":[
+  {"text":"有多少高变基因","expect":{"route":"metadata.*","contains":["2,000"]}},
+  {"text":"这些基因和zmap重叠多少","expect":{"route":"metadata.gene_overlap","contains":["HVG 集合与 ZMAP 重叠 1,995 / 2,000"]}}]}
+{"id":"multi-values-after-columns","tags":["multiturn","upload"],"upload":"haley","turns":[
+  {"text":"var 有哪些列","expect":{"route":"metadata.columns"}},
+  {"text":"highly_variable 有哪些取值","expect":{"route":"metadata.values","contains":["False（25,765）","True（2,000）"]}}]}
+
+// ───────── 数据源：选了上传文件时，基因表达问题看哪份数据 ─────────
+{"id":"source-gene-not-in-upload","tags":["source","portal"],"upload":"merfish","text":"tent5ba 在哪里表达","expect":{"route":"portal","args":{"gene":"tent5ba"}},"note":"上传文件里没有这个基因，只可能是参考图谱，不用追问"}
+{"id":"source-explicit-reference","tags":["source","portal"],"upload":"haley","text":"cdx4 在 ZMAP 里哪里表达","expect":{"route":"portal","args":{"gene":"cdx4"}}}
+{"id":"source-var-lookup-unchanged","tags":["source","upload"],"upload":"haley","text":"cdx4 在 var 里吗","expect":{"route":"metadata.gene"},"note":"不是表达问题，数据源判断不应介入"}
+
+{"id":"source-followup-gene-after-reference","tags":["source","multiturn","portal"],"upload":"haley","turns":[
+  {"text":"cdx4 在 ZMAP 里哪里表达","expect":{"route":"portal","args":{"gene":"cdx4"}}},
+  {"text":"tbx6 呢","expect":{"route":"portal","args":{"gene":"tbx6"}}}],
+  "note":"接着上一轮的 ZMAP 查询换个基因，不应追问数据源"}
+{"id":"overlap-zmap-hvg-wording","tags":["upload","flags"],"upload":"merfish","text":"和zmap里的hvg有多少重叠","expect":{"route":"metadata.gene_overlap","contains":["没有可用的高变基因（HVG）列表","110 / 110"]},"note":"用户问的是 ZMAP 自己的 HVG；手上没有这份列表，要说明比较的其实是什么（真实使用中发现）"}
+
+// ───────── 待改进：决策表和数据源追问（router_engine 为 first 时通过） ─────────
+{"id":"presence-not-in-upload","known_gap":true,"tags":["source","upload"],"upload":"merfish","text":"tent5ba在数据里吗","expect":{"route":"metadata.gene","contains":["未找到","ZMAP 参考图谱里有 tent5ba"]},"note":"真实使用中发现：旧路由没有任务词就默认送去 ZMAP 查表达，答非所问"}
+{"id":"presence-in-upload","known_gap":true,"tags":["source","upload"],"upload":"haley","text":"cdx4 在数据里吗","expect":{"route":"metadata.gene","contains":["找到了 cdx4"]}}
+{"id":"presence-has-gene","known_gap":true,"tags":["source","upload"],"upload":"merfish","text":"文件里有没有 cdx4","expect":{"route":"metadata.gene","contains":["找到了 cdx4"]}}
+{"id":"source-bare-gene","known_gap":true,"tags":["source"],"upload":"haley","text":"cdx4","expect":{"route":"ask.source"},"note":"只说一个基因、又选了上传文件：看哪份数据不明确"}
+{"id":"source-bare-gene-en","known_gap":true,"tags":["source","english"],"upload":"haley","text":"what about cdx4","expect":{"route":"ask.source"},"note":"判断不依赖语气词：英文同样追问"}
+{"id":"source-specific-gene-en","tags":["source","english","upload"],"upload":"haley","text":"is cdx4 highly variable","expect":{"route":["metadata.*","react"],"not_contains":["上传的数据，还是 ZMAP"]},"note":"认出了 highly variable，问题具体，不追问"}
+{"id":"source-specific-gene-zh","tags":["source","upload"],"upload":"haley","text":"cdx4 是高变基因吗","expect":{"route":"metadata.gene_annotation","contains":["True"]}}
+
+{"id":"router-two-tasks","known_gap":true,"tags":["router","guard"],"text":"elavl3 神经嵴的基因报告，再画个 UMAP","expect":{"route":"none","contains":["要做哪一个"]},"note":"旧路由：「报告」排在前面就提交报告，UMAP 被悄悄忽略"}
+{"id":"router-two-sources","known_gap":true,"tags":["router","guard"],"text":"zebrahub 和 zmap 里 cdx4 的表达","expect":{"route":"none","contains":["要查哪一个"]},"note":"旧路由：p32 排在前面就只查 Zebrahub"}
+{"id":"source-ask-then-upload","known_gap":true,"tags":["source","multiturn"],"upload":"haley","turns":[
+  {"text":"cdx4 在哪里表达","expect":{"route":"ask.source","contains":["上传的数据，还是 ZMAP"]}},
+  {"text":"上传数据","expect":{"route":"metadata.*","contains":["216/838"]}},
+  {"text":"tbx6 在哪里表达","expect":{"route":"metadata.*","contains":["58/838"]}}],
+  "note":"旧路由：没说清楚就默认送去 ZMAP，但用户选中的是自己的文件；选过一次后本次对话记住"}
+{"id":"source-ask-then-reference","known_gap":true,"tags":["source","multiturn"],"upload":"haley","turns":[
+  {"text":"cdx4 在哪里表达","expect":{"route":"ask.source"}},
+  {"text":"ZMAP","expect":{"route":"portal","args":{"gene":"cdx4"}}},
+  {"text":"sox2 在哪里表达","expect":{"route":"portal","args":{"gene":"sox2"}}}]}
+
+// ───────── 待改进：已知问题（现在会失败，修好后去掉 known_gap） ─────────
+{"id":"gap-this-file-expression","known_gap":true,"tags":["upload","gene"],"upload":"haley","text":"cdx4 在这个文件里的表达","expect":{"route":"metadata.gene_expression","contains":["216/838"]},"note":"「这个文件」不在 UPLOADED_SCOPE 里，被送去了 ZMAP 参考图谱，回答的是另一份数据"}
+{"id":"zmap-column-name","tags":["upload","values"],"upload":"merfish","text":"ZMAP_CellType 有多少种","expect":{"route":"metadata.*","contains":["63"]},"note":"列名里的 ZMAP 被当成参考图谱，反过来追问基因"}
+{"id":"gap-median-per-group","known_gap":true,"tags":["upload","group"],"upload":"haley","text":"每个样本的 n_genes 中位数是多少","expect":{"contains":["14hpf_RA_001 1,226"],"not_contains":["去重计数"]},"note":"现在回答的是每组 n_genes 的不同取值数，不是中位数——答非所问且看起来很确定"}
+{"id":"greeting-help","tags":["guard"],"upload":"haley","text":"你好","expect":{"route":"help"},"note":"寒暄给使用说明（来自工具卡片），不启动 4B 模型","needs":"embedding"}
+
+// ───────── 待改进：还没有的功能 ─────────
+{"id":"gap-grouped-expression","known_gap":true,"tags":["upload","gene","feature"],"upload":"haley","text":"这个文件里 cdx4 在每个 harmony_annot 里的平均表达","expect":{"route":"metadata.*","contains":["harmony_annot","PSM"]},"note":"上传数据按分组统计基因表达"}
+{"id":"gap-condition-expression","known_gap":true,"tags":["upload","gene","feature"],"upload":"haley","text":"比较当前文件里 WT 和 RA 组 cdx4 的表达","expect":{"route":"metadata.*","contains":["119","97"]},"note":"RA 119/413、WT 97/425 个细胞检出 cdx4"}
+{"id": "de-condition", "tags": ["upload", "de"], "upload": "haley", "text": "当前文件里 RA 和 WT 的差异表达基因", "expect": {"route": "query.differential_expression", "contains": ["RA（413 个细胞）", "WT（425 个细胞）", "上调 104 个", "下调 21 个", "cyp26a1"]}, "note": "本机 Wilcoxon；数字已和 scipy.stats.mannwhitneyu 逐基因核对"}
+{"id": "compare-reference", "tags": ["upload", "portal", "compare"], "upload": "haley", "text": "把我上传的数据和 ZMAP 里 cdx4 的分布对比一下", "expect": {"route": "query.*", "calls": ["portal"]}, "note": "离线时 ZMAP 被替身代替，只检查确实去查了 ZMAP"}
+{"id": "de-english", "tags": ["upload", "de", "english"], "upload": "haley", "text": "differential expression of RA vs WT", "expect": {"route": "query.differential_expression", "contains": ["104", "21", "cyp26a1"]}}
+{"id": "de-one-label", "tags": ["upload", "de"], "upload": "haley", "text": "RA 的差异基因", "expect": {"route": "query.differential_expression", "contains": ["WT（425 个细胞）"]}, "note": "只说一个标签、该列只有两组时，对照是另一组而不是“其余细胞”"}
+{"id": "de-within", "tags": ["upload", "de"], "upload": "haley", "text": "neural_crest 里 RA 和 WT 的差异表达", "expect": {"route": "query.differential_expression", "contains": ["RA（17 个细胞）", "WT（12 个细胞）", "neural_crest"]}}
+{"id": "de-markers", "tags": ["upload", "de"], "upload": "haley", "text": "每个 harmony_annot 的 marker 基因", "expect": {"route": "query.marker_genes", "contains": ["25 个分组", "PSM：fn1b"]}}
+{"id": "de-shared-label", "tags": ["upload", "de"], "upload": "merfish", "text": "presomitic_meso 和 somites 的差异表达基因", "expect": {"route": "query.differential_expression", "contains": ["ZMAP_CellType", "presomitic_meso（1,012 个细胞）", "somites（351 个细胞）"]}, "note": "两个标签都在多列出现，取同时包含两者的那一列"}
+{"id": "de-no-groups", "tags": ["upload", "de", "guard"], "upload": "haley", "text": "差异表达", "expect": {"route": "query.analysis_declined", "contains": ["哪两组"]}}
+{"id": "compare-reference-en", "tags": ["upload", "portal", "compare", "english"], "upload": "merfish", "text": "compare cdx4 between my data and ZMAP", "expect": {"route": "query.*", "calls": ["portal"]}}
+{"id": "annotate-zh", "tags": ["upload", "c4", "annotate"], "upload": "haley", "text": "用 ZMAP 注释这份数据", "expect": {"route": "c4.annotate", "args": {"step": "plan", "count_layer": "raw_nolog"}}, "note": "只确认会向 C4 请求注释计划，并用原始计数层"}
+{"id": "annotate-en", "tags": ["upload", "c4", "annotate", "english"], "upload": "merfish", "text": "annotate my data with ZMAP", "expect": {"route": "c4.annotate", "args": {"step": "plan"}}}
+{"id": "annotate-not-column", "tags": ["upload", "guard"], "upload": "merfish", "text": "每个 ZMAP_CellType 有多少细胞", "expect": {"route": ["metadata.*", "query.*"], "not_contains": ["注释"]}, "note": "列名里的 ZMAP 不是注释请求"}
+{"id": "project-selected-upload", "tags": ["upload", "c4", "project", "english"], "upload": "haley", "text": "Can you help me project current dataset into the ZMAP?", "expect": {"route": "c4.project", "args": {"step": "plan", "count_layer": "raw_nolog"}, "not_contains": ["/c4/.../query.h5ad"]}, "note": "选中了上传文件时，映射用 zmap-tools 自带的编码器和 UMAP 模型，不再要 C4 路径"}
+{"id": "project-selected-upload-zh", "tags": ["upload", "c4", "project"], "upload": "haley", "text": "把当前数据映射到 ZMAP", "expect": {"route": "c4.project"}}
+{"id": "doublets-ask", "tags": ["upload", "c4", "doublets"], "upload": "haley", "turns": [{"text": "算一下这份数据的双细胞分数", "expect": {"route": "ask.doublets", "contains": ["Scrublet", "scDblFinder", "3"]}}, {"text": "3", "expect": {"route": "c4.doublets", "args": {"step": "plan", "methods": "scrublet,scdblfinder", "count_layer": "raw_nolog"}}}], "note": "没说方法时先问；回答 3 表示两种都要"}
+{"id": "doublets-en", "tags": ["upload", "c4", "doublets", "english"], "upload": "haley", "turns": [{"text": "Can you help me calculate the doublet score for this dataset?", "expect": {"route": "ask.doublets", "not_contains": ["obs has"]}}, {"text": "scrublet", "expect": {"route": "c4.doublets", "args": {"methods": "scrublet"}}}]}
+{"id": "doublets-named", "tags": ["upload", "c4", "doublets"], "upload": "haley", "text": "用 scDblFinder 算双细胞", "expect": {"route": "c4.doublets", "args": {"methods": "scdblfinder"}}}
+{"id": "doublets-merfish", "tags": ["upload", "doublets", "guard"], "upload": "merfish", "text": "用 scrublet 算双细胞", "expect": {"contains": ["486"], "not_contains": ["运行此计划"], "calls": []}, "note": "靶向基因集不跑，直接说明原因"}
+{"id": "embedding-umap", "tags": ["upload", "embedding"], "upload": "haley", "text": "画 X_umap", "expect": {"route": "query.embedding", "contains": ["obsm.X_umap", "harmony_annot"]}}
+{"id": "embedding-pca-colour", "tags": ["upload", "embedding", "english"], "upload": "haley", "turns": [{"text": "plot the PCA colored by condition", "expect": {"route": "ask.embedding", "contains": ["1", "2"]}}, {"text": "1", "expect": {"route": "query.embedding", "contains": ["X_pca", "condition"]}}]}
+{"id": "embedding-components", "tags": ["upload", "embedding"], "upload": "haley", "turns": [{"text": "PC3 和 PC4 的 PCA 图", "expect": {"route": "ask.embedding", "contains": ["1", "2"]}}, {"text": "1", "expect": {"route": "query.embedding", "contains": ["第 3 和第 4 维"]}}]}
+{"id": "embedding-gene", "tags": ["upload", "embedding"], "upload": "haley", "note": "选中上传文件、没说 ZMAP 时画文件自己的 UMAP", "turns": [{"text": "画 cdx4 的 UMAP", "expect": {"route": "ask.embedding", "contains": ["1", "2"]}}, {"text": "1", "expect": {"route": "query.embedding", "contains": ["cdx4"], "calls": []}}]}
+{"id": "embedding-zmap-stays-reference", "tags": ["portal", "embedding"], "upload": "haley", "text": "画 cdx4 的 ZMAP UMAP", "expect": {"route": "portal"}}
+{"id": "embedding-missing", "tags": ["upload", "embedding", "guard"], "upload": "merfish", "text": "画 UMAP", "expect": {"route": "query.embedding_declined", "contains": ["没有任何二维嵌入"]}}
+{"id": "recompute-ask", "tags": ["upload", "c4", "embedding"], "upload": "haley", "turns": [{"text": "重新算一下 PCA 和 UMAP", "expect": {"route": "ask.embedding", "contains": ["X_pca 和 X_umap", "X_pca_new 和 X_umap_new"]}}, {"text": "是", "expect": {"route": "ask.embedding", "contains": ["近邻数", "15", "X_pca_new"]}}, {"text": "确认", "expect": {"route": "c4.embedding", "args": {"step": "plan", "count_layer": "raw_nolog"}}}], "note": "已有 X_pca / X_umap 时先问；同意后另存为 _new"}
+{"id": "recompute-decline", "tags": ["upload", "embedding", "english"], "upload": "haley", "turns": [{"text": "recompute the umap", "expect": {"route": "ask.embedding", "contains": ["X_umap_new"]}}, {"text": "no", "expect": {"route": "ask.embedding", "contains": ["X_umap"], "calls": []}}]}
+{"id": "compute-new", "tags": ["upload", "c4", "embedding"], "upload": "merfish", "note": "没有现成的也先确认参数，存为 X_pca / X_umap", "turns": [{"text": "计算 PCA 和 UMAP", "expect": {"route": "ask.embedding", "contains": ["高变基因数", "2000"]}}, {"text": "确认", "expect": {"route": "c4.embedding", "args": {"step": "plan"}}}]}
+{"id": "plot-asks-then-remembers", "tags": ["upload", "embedding", "multiturn"], "upload": "haley", "turns": [{"text": "draw umap", "expect": {"route": "ask.embedding", "contains": ["X_umap", "X_umap_new"]}}, {"text": "1", "expect": {"route": "query.embedding", "contains": ["obsm.X_umap"]}}, {"text": "画 UMAP 按 sample 着色", "expect": {"route": "query.embedding", "contains": ["sample"]}}], "note": "文件已有 X_umap 时先问画现有的还是重新生成；选了现有的之后本次对话不再问"}
+{"id": "plot-choose-new", "tags": ["upload", "c4", "embedding"], "upload": "haley", "turns": [{"text": "画 UMAP", "expect": {"route": "ask.embedding"}}, {"text": "2", "expect": {"route": "ask.embedding", "contains": ["knn"]}}, {"text": "确认", "expect": {"route": "c4.embedding", "args": {"step": "plan"}}}]}
+{"id": "umap-param-grid", "tags": ["upload", "c4", "embedding", "multiturn"], "upload": "haley", "turns": [{"text": "重新算 umap", "expect": {"route": "ask.embedding"}}, {"text": "是", "expect": {"route": "ask.embedding", "contains": ["近邻数"]}}, {"text": "knn 10,30", "expect": {"route": "ask.embedding", "contains": ["X_umap_nn10", "X_umap_nn30", "共 2 组参数"]}}, {"text": "n_neighbors 500", "expect": {"route": "ask.embedding", "contains": ["2–200"]}}, {"text": "确认", "expect": {"route": "c4.embedding", "args": {"step": "plan"}}}], "note": "计算前确认参数；多个取值分别计算，超出范围会提示"}
+{"id": "umap-param-english", "tags": ["upload", "embedding", "english"], "upload": "haley", "turns": [{"text": "recompute the umap with knn 5 and 50", "expect": {"route": "ask.embedding"}}, {"text": "yes", "expect": {"route": "ask.embedding", "contains": ["5, 50"]}}, {"text": "cancel", "expect": {"route": "ask.embedding", "calls": []}}]}
+{"id": "has-doublet-score-en", "tags": ["upload", "availability", "english"], "upload": "haley", "text": "is the doublet score available in this dataset?", "expect": {"route": "query.availability", "contains": ["doublet_score", "doublet_scores"], "not_contains": ["obs has 838 rows"]}, "note": "用户实际问过、原来被交给模型答非所问"}
+{"id": "has-doublet-score-zh", "tags": ["upload", "availability"], "upload": "merfish", "text": "数据里有没有双细胞分数", "expect": {"route": "query.availability", "contains": ["有。", "obs.doublet_score"]}}
+{"id": "has-umap-missing", "tags": ["upload", "availability", "english"], "upload": "merfish", "text": "is there a umap?", "expect": {"route": "query.availability", "contains": ["No."]}}
+{"id": "has-hvg", "tags": ["upload", "availability"], "upload": "haley", "text": "这个文件有高变基因吗", "expect": {"route": "query.availability", "contains": ["var.highly_variable", "2,000"]}}
+{"id": "has-counts", "tags": ["upload", "availability"], "upload": "haley", "text": "有没有原始计数", "expect": {"route": "query.availability", "contains": ["layers.raw_nolog：整数计数"]}}
+{"id": "has-not-cells-question", "tags": ["upload", "guard"], "upload": "haley", "text": "RA 组有多少个双细胞", "expect": {"route": ["metadata.*", "query.count*", "query.*"], "not_contains": ["相关的有"]}}
+{"id": "plot-existing-then-new", "tags": ["upload", "c4", "embedding", "multiturn"], "upload": "haley", "turns": [{"text": "draw umap", "expect": {"route": "ask.embedding"}}, {"text": "1", "expect": {"route": "query.embedding", "contains": ["obsm.X_umap", "2"]}}, {"text": "2", "expect": {"route": "ask.embedding", "contains": ["knn"]}}, {"text": "确认", "expect": {"route": "c4.embedding", "args": {"step": "plan"}}}], "note": "选了 1 画现有的之后，紧接着回 2 应该改为重新生成"}
+{"id": "project-paraphrase-0", "tags": ["upload", "c4", "project", "paraphrase"], "upload": "haley", "text": "Can you help me align current data to the ZMAP", "expect": {"route": "c4.project", "args": {"step": "plan"}, "not_contains": ["Which gene", "哪个基因"]}, "note": "用户实际问过：align 原来被当成查基因"}
+{"id": "project-paraphrase-1", "tags": ["upload", "c4", "project", "paraphrase"], "upload": "haley", "text": "map my cells onto the reference atlas", "expect": {"route": "c4.project", "args": {"step": "plan"}, "not_contains": ["Which gene", "哪个基因"]}}
+{"id": "project-paraphrase-2", "tags": ["upload", "c4", "project", "paraphrase"], "upload": "haley", "text": "integrate my data with ZMAP", "expect": {"route": "c4.project", "args": {"step": "plan"}, "not_contains": ["Which gene", "哪个基因"]}}
+{"id": "project-paraphrase-3", "tags": ["upload", "c4", "project", "paraphrase"], "upload": "haley", "text": "把我的数据对齐到 ZMAP", "expect": {"route": "c4.project", "args": {"step": "plan"}, "not_contains": ["Which gene", "哪个基因"]}}
+{"id": "project-paraphrase-4", "tags": ["upload", "c4", "project", "paraphrase"], "upload": "haley", "text": "overlay my cells on the ZMAP umap", "expect": {"route": "c4.project", "args": {"step": "plan"}, "not_contains": ["Which gene", "哪个基因"]}}
+{"id": "new-umap-direct", "tags": ["upload", "embedding", "english"], "upload": "haley", "turns": [{"text": "Can you help me draw a new umap", "expect": {"route": "ask.embedding", "contains": ["knn", "X_umap_new"]}}, {"text": "confirm", "expect": {"route": "c4.embedding", "args": {"step": "plan"}}}], "note": "用户实际问过：原来直接画了旧的 X_umap"}
+{"id": "new-umap-zh", "tags": ["upload", "embedding"], "upload": "haley", "text": "画个新的 UMAP", "expect": {"route": "ask.embedding", "contains": ["近邻数"]}}
+{"id":"empty-flag-sibling","tags":["upload","explain"],"upload":"haley","text":"predicted_doublet 为 True 的细胞有多少","expect":{"contains":["共 0 个细胞","这一列没有任何 True","predicted_doublets 有 36 个 True"]}}
+{"id":"empty-range","tags":["upload","explain"],"upload":"haley","text":"n_genes 大于 99999 的细胞有多少","expect":{"contains":["共 0 个细胞","实际范围 331–4504"]}}
+{"id":"absent-says-where","tags":["upload","explain"],"upload":"haley","text":"does this dataset have cell cycle scores?","expect":{"contains":["Searched","g2m_score"]}}
+{"id":"absent-umap-merfish","tags":["upload","explain"],"upload":"merfish","text":"数据里有 umap 吗","expect":{"contains":["没有","查找范围","计算 UMAP"]}}
+{"id":"intent-greeting","needs":"embedding","tags":["intent"],"text":"你好","expect":{"route":"help","contains":["这里可以做这些事"]},"upload":"haley"}
+{"id":"intent-greeting-en","needs":"embedding","tags":["intent"],"text":"hi there","expect":{"route":"help","contains":["Here is what I can do"]},"upload":"haley"}
+{"id":"intent-annotate","needs":"embedding","tags":["intent"],"text":"帮这些细胞注上类型","expect":{"route":"c4.annotate"},"upload":"haley"}
+{"id":"intent-map","needs":"embedding","tags":["intent"],"text":"place these cells onto the atlas","expect":{"route":"c4.project"},"upload":"haley"}
+{"id":"intent-doublets","needs":"embedding","tags":["intent"],"text":"找一下 doublets","expect":{"route":"ask.doublets"},"upload":"haley"}
+{"id":"intent-de-vague","needs":"embedding","tags":["intent"],"text":"做 DE","expect":{"route":"ask.intent","contains":["差异表达","具体"]},"upload":"haley"}
+
+{"id":"pca-permutation","tags":["upload","pca"],"upload":"haley","text":"做一下 PCA 置换检验，置换 5 次","expect":{"route":"query.pca_permutation","contains":["高于置换的平均值"]}}
+{"id":"pca-permutation-en","tags":["upload","pca","english"],"upload":"haley","text":"how many PCs are significant? run a permutation test","expect":{"route":"query.pca_permutation"}}
+{"id":"pca-variance-shown","tags":["upload","pca"],"upload":"haley","text":"画 X_pca","expect":{"route":"query.embedding","contains":["每个 PC 解释的方差","PC1 2.0%"]}}
+{"id":"threshold-needs-annotation","tags":["upload","annotate"],"upload":"haley","text":"看一下 ZMAP 预测的阈值","expect":{"route":"query.annotation_threshold_declined","contains":["用 ZMAP 注释这份数据"]}}
+{"id":"gene-panel-followup","tags":["upload","embedding","multiturn"],"upload":"haley","turns":[{"text":"画 X_umap","expect":{"route":"query.embedding"}},{"text":"cdx4 的表达呢","expect":{"route":"query.embedding","contains":["颜色为 cdx4","基因面板"]}},{"text":"看看之前画过的基因","expect":{"route":"query.gene_panels","contains":["cdx4"]}}]}
+{"id":"crosstab-needs-annotation","tags":["upload","annotate"],"upload":"haley","text":"对比zmap的celltype和现在的数据已有的celltype，希望可以列出表格和heatmap","expect":{"route":"query.celltype_crosstab_declined","contains":["用 ZMAP 注释这份数据"]}}
+{"id":"crosstab-needs-annotation-en","tags":["upload","annotate","english"],"upload":"haley","text":"compare my existing cell types with the ZMAP predicted ones","expect":{"route":"query.celltype_crosstab_declined"}}{"id":"markers-psm","tags":["markers"],"text":"PSM 有哪些 marker","expect":{"route":"markers.markers","contains":["tbx6","建议优先研究"]}}
+{"id":"markers-focus-zh","tags":["markers"],"text":"我想研究脊索，你觉得我该专注于哪个基因","expect":{"route":"markers.markers","contains":["notochord"]}}
+{"id":"markers-tissue","tags":["markers"],"text":"研究 neural crest 应该关注哪些基因","expect":{"route":"markers.markers","contains":["neural_crest"]}}
+{"id":"markers-en","tags":["markers","english"],"text":"what are the markers of the tailbud","expect":{"route":"markers.markers","contains":["tbxta"]}}
+{"id":"markers-specificity","tags":["markers"],"text":"neural crest progenitor 的特异性 marker","expect":{"route":"markers.markers","contains":["特异性排名"]}}
+{"id":"markers-distinguish","tags":["markers"],"text":"presomitic_meso 和 tailbud 怎么区分","expect":{"route":"markers.distinguish","contains":["tbx6"]}}
+{"id":"markers-distinguish-en","tags":["markers","english"],"text":"which genes distinguish slow muscle from fast muscle","expect":{"route":"markers.distinguish"}}
+{"id":"markers-reverse","tags":["markers"],"text":"tbx6 是哪个细胞类型的 marker","expect":{"route":"markers.which_types","contains":["presomitic_meso"]}}
+{"id":"markers-reverse-en","tags":["markers","english"],"text":"which cell types is myod1 a marker of","expect":{"route":"markers.which_types"}}
+{"id":"markers-overview","tags":["markers"],"text":"ZMAP 里每个细胞类型的 marker","expect":{"route":"markers.overview"}}
+{"id":"markers-which-type","tags":["markers"],"text":"有哪些 marker 基因","expect":{"route":"markers.which_type"}}
+{"id":"markers-upload-own-label","tags":["markers","upload"],"upload":"haley","text":"PSM 有哪些 marker","expect":{"route":"query.differential_expression"}}
+{"id":"markers-upload-study","tags":["markers","upload"],"upload":"haley","text":"我想研究 PSM，该专注于哪个基因","expect":{"route":"markers.markers","contains":["obs.harmony_annot = PSM"]}}
+{"id":"markers-upload-predicted","tags":["markers","upload","annotate"],"upload":"annotated","text":"presomitic_meso 的 marker","expect":{"route":"markers.markers","contains":["ZMAP_CellType_predicted","模型预测值"]}}
+{"id":"markers-upload-each","tags":["markers","upload"],"upload":"haley","text":"每个 harmony_annot 的 marker 基因","expect":{"route":"query.marker_genes"}}
+{"id":"markers-recommend-en","tags":["markers","english"],"text":"If I want to study notochord, what genes do you recommend me to start with","expect":{"route":"markers.markers","contains":["notochord"]}}
+{"id":"markers-recommend-zh","tags":["markers"],"text":"研究脊索的话推荐从哪些基因入手","expect":{"route":"markers.markers","contains":["notochord"]}}
+{"id":"markers-which-genes-high","tags":["markers"],"text":"哪些基因在脊索里高表达","expect":{"route":"markers.markers"}}
+{"id":"markers-not-hvg-list","tags":["markers","upload"],"upload":"haley","text":"哪些基因是高变基因","expect":{"route":["query.*","metadata.*"]}}
+{"id":"scope-legs-upload","tags":["scope"],"upload":"annotated","text":"how many legs does zebrafish have","expect":{"route":["scope","help","chitchat"]}}
+{"id":"scope-legs-zh-upload","tags":["scope"],"upload":"haley","text":"斑马鱼有几条腿","expect":{"route":["scope","help","chitchat"]}}
+{"id":"scope-legs-no-upload","tags":["scope"],"text":"how many legs does zebrafish have","expect":{"route":["scope","help","chitchat"]}}
+{"id":"no-upload-no-default-file","tags":["scope"],"text":"obs 有多少列","expect":{"not_contains":["Haley","MERFISH","merfish"]}}
+{"id":"scope-0","tags":["scope"],"text":"奥巴马和特朗普谁好","expect":{"route":"scope"}}
+{"id":"scope-1","tags":["scope"],"text":"compare Obama and Trump","expect":{"route":"scope"}}
+{"id":"scope-2","tags":["scope"],"text":"draw me a cat","expect":{"route":"scope"}}
+{"id":"scope-3","tags":["scope"],"text":"那奥巴马呢","expect":{"route":"scope"}}
+{"id":"scope-obama-upload","tags":["scope"],"upload":"annotated","text":"who is better, Obama or Trump","expect":{"route":"scope"}}
+{"id":"help-rule-no-vectors","tags":["help"],"text":"你能做什么","expect":{"route":"help"}}
+{"id":"help-rule-en","tags":["help","english"],"text":"what can you do","expect":{"route":"help"}}
+{"id":"thanks-rule","tags":["help"],"text":"谢谢！","expect":{"route":"chitchat"}}
+{"id":"markers-upload-partial-label","tags":["markers","upload","english"],"upload":"haley","text":"what are the markers of the presomitic mesoderm","expect":{"route":"markers.markers"}}
+{"id":"batch-menu","tags":["batch","upload"],"upload":"haley","turns":[{"text":"评估一下这份数据的批次效应","expect":{"route":"batch_menu","contains":["iLISI ★","kBET ★","PCR ★","汇总分数","7　scIB 全套（全选）★"]}},{"text":"推荐","expect":{"route":"c4.batch","args":{"batch_key":"sample","label_key":"harmony_annot","metrics":["aggregate","bio","ilisi","kbet","pcr","scib_batch"]}}}]}
+{"id":"batch-menu-numbers","tags":["batch","upload"],"upload":"haley","turns":[{"text":"批次效应严重吗","expect":{"route":"batch_menu"}},{"text":"1 2 3","expect":{"route":"c4.batch","args":{"metrics":["ilisi","kbet","pcr"]}}}]}
+{"id":"batch-menu-all","tags":["batch","upload"],"upload":"haley","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"全选","expect":{"route":"c4.batch","args":{"metrics":["aggregate","bio","ilisi","kbet","pcr","scib_batch"]}}}]}
+{"id":"batch-menu-explain-then-pick","tags":["batch","upload"],"upload":"haley","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"kBET 是什么意思，范围是多少","expect":{"route":"batch_explain","contains":["0–1","卡方"]}},{"text":"2","expect":{"route":"c4.batch","args":{"metrics":["kbet"]}}}]}
+{"id":"batch-named","tags":["batch","upload","english"],"upload":"haley","text":"evaluate the batch effect, compute iLISI and kBET","expect":{"route":"c4.batch","args":{"metrics":["ilisi","kbet"]}}}
+{"id":"batch-override","tags":["batch","upload"],"upload":"haley","text":"用 scib 算 iLISI 评估批次效应，批次用 condition，只评估 X_pca_harmony","expect":{"route":"c4.batch","args":{"batch_key":"condition","embeddings":["X_pca_harmony"],"metrics":["ilisi"]}}}
+{"id":"batch-needs-upload","tags":["batch"],"text":"评估一下批次效应","expect":{"route":"batch_needs_upload"}}
+{"id":"batch-explain-ilisi","tags":["batch"],"text":"iLISI 是什么意思","expect":{"route":"batch_explain","contains":["(iLISI − 1)/(B − 1)"]}}
+{"id":"batch-explain-en","tags":["batch","english"],"text":"what does PCR comparison mean and what is its range","expect":{"route":"batch_explain"}}
+{"id":"batch-explain-total","tags":["batch"],"text":"scIB 总分怎么算的","expect":{"route":"batch_explain","contains":["0.4"]}}
+{"id":"batch-next-generic","tags":["batch"],"text":"评估批次效应还需要什么","expect":{"route":"batch_advice","contains":["批次效应方面","生物信号方面"]}}
+{"id":"batch-menu-nospace","tags":["batch","upload","english"],"upload":"haley","turns":[{"text":"evaluate the batch effect","expect":{"route":"batch_menu"}},{"text":"123","expect":{"route":"c4.batch","args":{"metrics":["ilisi","kbet","pcr"]}}}]}
+{"id":"batch-menu-commas","tags":["batch","upload"],"upload":"haley","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"1,2,3","expect":{"route":"c4.batch","args":{"metrics":["ilisi","kbet","pcr"]}}}]}
+{"id":"batch-menu-bad-then-good","tags":["batch","upload"],"upload":"haley","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"8","expect":{"route":"batch_menu","contains":["1–7"]}},{"text":"1 2","expect":{"route":"c4.batch","args":{"metrics":["ilisi","kbet"]}}}]}
+{"id":"batch-merfish-zmap-labels","tags":["batch","upload","english"],"upload":"merfish_emb","turns":[{"text":"evaluate the batch effect","expect":{"route":"batch_menu","contains":["PCR ★"]}},{"text":"123","expect":{"route":"c4.batch","args":{"batch_key":"batch","label_key":"ZMAP_CellType"}}}]}
+{"id":"batch-label-prompt","tags":["batch","upload"],"upload":"nolabel","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"7","expect":{"route":"batch_label","contains":["group","0"]}},{"text":"batch","expect":{"route":"batch_label","contains":["already the batch column"]}},{"text":"group","expect":{"route":"c4.batch","args":{"batch_key":"batch","label_key":"group"}}}]}
+{"id":"batch-label-skip","tags":["batch","upload"],"upload":"nolabel","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"全选","expect":{"route":"batch_label"}},{"text":"0","expect":{"route":"c4.batch","args":{"label_key":"","metrics":["ilisi","kbet","pcr"]}}}]}
+{"id":"batch-menu-explain-group","tags":["batch","upload","english"],"upload":"haley","turns":[{"text":"evaluate the batch effect","expect":{"route":"batch_menu"}},{"text":"What does other batch metric mean","expect":{"route":"batch_explain","contains":["Graph connectivity","PCR comparison","BRAS"]}},{"text":"what does option 5 mean","expect":{"route":"batch_explain","contains":["cLISI","Isolated labels"]}},{"text":"what do they all mean","expect":{"route":"batch_explain","contains":["iLISI","kBET"]}},{"text":"1 2 3","expect":{"route":"c4.batch","args":{"metrics":["ilisi","kbet","pcr"]}}}]}
+{"id":"batch-explain-group-zh","tags":["batch"],"text":"其余批次指标是什么意思","expect":{"route":"batch_explain","contains":["最大连通分量","BRAS"]}}
+{"id":"batch-menu-digression-then-pick","tags":["batch","upload"],"upload":"haley","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"RA 组有多少个细胞","expect":{"route":["query.*","metadata.*"],"contains":["413"]}},{"text":"7","expect":{"route":"c4.batch","args":{"metrics":["aggregate","bio","ilisi","kbet","pcr","scib_batch"]}}}]}
+{"id":"context-short-reply-clarifies","tags":["scope"],"upload":"haley","turns":[{"text":"RA 组有多少个细胞","expect":{"route":["query.*","metadata.*"]}},{"text":"第二个","expect":{"route":"scope","contains":["RA 组有多少个细胞"]}}]}
+{"id":"context-offtopic-still-refused","tags":["scope"],"upload":"haley","turns":[{"text":"RA 组有多少个细胞","expect":{"route":["query.*","metadata.*"]}},{"text":"奥巴马和特朗普谁好","expect":{"route":"scope","not_contains":["上一个问题"]}}]}
+{"id":"memory-doublets-late-answer","tags":["memory","upload"],"upload":"haley","turns":[{"text":"算一下这份数据的双细胞分数","expect":{"route":"ask.doublets"}},{"text":"RA 组有多少个细胞","expect":{"route":["query.*","metadata.*"],"contains":["413"]}},{"text":"3","expect":{"route":"c4.doublets","args":{"methods":"scrublet,scdblfinder"},"contains":["按前面的问题理解"]}}]}
+{"id":"memory-two-menus-ask-which","tags":["memory","upload","batch"],"upload":"haley","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"算一下这份数据的双细胞分数","expect":{"route":"ask.doublets"}},{"text":"RA 组有多少个细胞","expect":{"route":["query.*","metadata.*"]}},{"text":"2","expect":{"route":"which_question","contains":["双细胞","批次效应"]}},{"text":"2","expect":{"route":"c4.batch","args":{"metrics":["kbet"]}}}]}
+{"id":"memory-current-question-first","tags":["memory","upload","batch"],"upload":"haley","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"算一下这份数据的双细胞分数","expect":{"route":"ask.doublets"}},{"text":"2","expect":{"route":"c4.doublets","args":{"methods":"scdblfinder"}}}]}
+{"id":"memory-too-old","tags":["memory","upload"],"upload":"haley","turns":[{"text":"算一下这份数据的双细胞分数","expect":{"route":"ask.doublets"}},{"text":"RA 组有多少个细胞","expect":{"route":["query.*","metadata.*"]}},{"text":"WT 组有多少个细胞","expect":{"route":["query.*","metadata.*"]}},{"text":"一共几个细胞","expect":{"route":["query.*","metadata.*"]}},{"text":"有多少个基因","expect":{"route":["query.*","metadata.*"]}},{"text":"有几个样本","expect":{"route":["query.*","metadata.*"]}},{"text":"3","expect":{"route":"scope"}}]}
+{"id":"batch-plan-column-amend","tags":["batch","upload","memory"],"upload":"haley","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"1 2 3","expect":{"route":"c4.batch","args":{"batch_key":"sample","metrics":["ilisi","kbet","pcr"]}}},{"text":"condition","expect":{"route":"batch_plan","contains":["obs.condition"]}},{"text":"批次","expect":{"route":"c4.batch","args":{"batch_key":"condition"}}}]}
+{"id":"batch-plan-metrics-amend","tags":["batch","upload","memory","english"],"upload":"haley","turns":[{"text":"evaluate the batch effect","expect":{"route":"batch_menu"}},{"text":"12","expect":{"route":"c4.batch","args":{"metrics":["ilisi","kbet"]}}},{"text":"3","expect":{"route":"c4.batch","args":{"metrics":["pcr"]}}},{"text":"sample","expect":{"route":"batch_plan","contains":["obs.sample"]}}]}
+{"id":"batch-plan-no-amend-other-menu","tags":["batch","upload","memory"],"upload":"haley","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"12","expect":{"route":"c4.batch"}},{"text":"算一下这份数据的双细胞分数","expect":{"route":"ask.doublets"}},{"text":"1","expect":{"route":"c4.doublets","args":{"methods":"scrublet"}}}]}
+{"id":"follow-batch-plan-en","tags":["follow_up","batch","upload","english"],"upload":"merfish_emb","turns":[{"text":"calculate batch effect score","expect":{"route":"batch_menu"}},{"text":"7","expect":{"route":"c4.batch"}},{"text":"what is the reference embedding","expect":{"route":"follow_up.explain","contains_any":["校正前的参照","Uncorrected reference"],"not_contains":["Unintegrated"]}},{"text":"what's the parameter for this batch effect test","expect":{"route":"follow_up.params","contains":["obs.batch"]}},{"text":"what does cLISI mean","expect":{"route":["batch_explain","follow_up.explain"],"contains":["cLISI"]}}]}
+{"id":"follow-batch-plan-zh","tags":["follow_up","batch","upload"],"upload":"haley","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"123","expect":{"route":"c4.batch"}},{"text":"校正前的参照是什么","expect":{"route":"follow_up.explain","contains":["X_pca"],"not_contains":["未整合"]}},{"text":"这个评估用了哪些参数","expect":{"route":"follow_up.params","contains":["obs.sample","90"]}},{"text":"接下来怎么办","expect":{"route":["follow_up.next","batch_advice","follow_up.judge"]}}]}
+{"id":"follow-distribution","tags":["follow_up","upload"],"upload":"haley","turns":[{"text":"画 n_genes 的分布","expect":{"route":"query.distribution","contains":["怎么看","MAD"]}},{"text":"这说明什么","expect":{"route":["follow_up.interpret","follow_up.judge"],"contains":["MAD"]}},{"text":"MAD 是什么意思","expect":{"route":"follow_up.explain","contains":["中位数绝对偏差"]}},{"text":"下一步呢","expect":{"route":["follow_up.next","follow_up.judge"]}},{"text":"它的中位数是多少","expect":{"route":"query.aggregate","contains":["1,418"]}},{"text":"cdx4 在 RA 和 WT 里的表达","expect":{"route":["query.*","metadata.*","ask.*","analysis.*","upload_analysis*","compare*","source_question"],"not_contains":["怎么看 obs"]}}]}
+{"id":"follow-embedding","tags":["follow_up","upload","english"],"upload":"haley","turns":[{"text":"draw umap","expect":{"route":"ask.embedding"}},{"text":"1","expect":{"route":"query.embedding"}},{"text":"what do the axes mean","expect":{"route":"follow_up.explain","contains_any":["坐标轴","axes"]}},{"text":"what should I do next","expect":{"route":["follow_up.next","follow_up.judge"]}}]}
+{"id":"which-column-tissue","tags":["annotated","memory"],"upload":"annotated","turns":[{"text":"unassigned 的细胞有多少","expect":{"route":"query.which_column"}},{"text":"组织那一列","expect":{"route":["query.*"],"contains":["ZMAP_Tissue_predicted"]}}]}
+{"id":"which-column-en","tags":["annotated","memory","english"],"upload":"annotated","turns":[{"text":"how many cells are unassigned","expect":{"route":"query.which_column"}},{"text":"ZMAP_CellType_predicted","expect":{"route":["query.*"],"contains":["348"]}}]}
+{"id":"which-column-moves-on","tags":["annotated","memory"],"upload":"annotated","turns":[{"text":"有多少细胞是 unassigned","expect":{"route":"query.which_column"}},{"text":"画 n_genes 的分布","expect":{"route":"query.distribution"}}]}
+{"id":"segment-long-chain","tags":["segment","follow_up","upload"],"upload":"haley","turns":[{"text":"画 n_genes 的分布","expect":{"route":"query.distribution"}},{"text":"这说明什么","expect":{"route":["follow_up.interpret","follow_up.judge"],"following":true}},{"text":"MAD 是什么意思","expect":{"route":"follow_up.explain","following":true}},{"text":"下一步呢","expect":{"route":["follow_up.next","follow_up.judge"],"following":true}},{"text":"四分位是什么意思","expect":{"route":"follow_up.explain","following":true}},{"text":"小提琴图是什么","expect":{"route":"follow_up.explain","following":true}},{"text":"那这个结果正常吗","expect":{"route":["follow_up.interpret","follow_up.judge"],"following":true}},{"text":"参数呢","expect":{"route":"follow_up.params","following":true}},{"text":"接下来怎么办","expect":{"route":["follow_up.next","follow_up.judge"],"following":true}},{"text":"这说明什么","expect":{"route":["follow_up.interpret","follow_up.judge"],"following":true,"contains":["MAD"]}}]}
+{"id":"segment-new-question-ends-topic","tags":["segment","upload"],"upload":"haley","turns":[{"text":"画 n_genes 的分布","expect":{"route":"query.distribution"}},{"text":"这说明什么","expect":{"route":["follow_up.interpret","follow_up.judge"],"following":true}},{"text":"cdx4 在 RA 和 WT 里的表达","expect":{"following":false}},{"text":"下一步呢","expect":{"following":false,"not_contains":["MAD"]}}]}
+{"id":"segment-this-in-new-question","tags":["segment","batch","upload"],"upload":"haley","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"123","expect":{"route":"c4.batch"}},{"text":"这个文件里 cdx4 在哪些细胞里表达","expect":{"following":false,"not_contains":["批次效应评估计划"]}}]}
+{"id":"segment-back-to","tags":["segment","batch","upload"],"upload":"haley","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}},{"text":"123","expect":{"route":"c4.batch"}},{"text":"画 total_counts 的分布","expect":{"route":"query.distribution","following":false}},{"text":"回到刚才的批次评估，参数是什么","expect":{"route":"follow_up.params","contains":["obs.sample"],"following":true}},{"text":"这个分布说明什么","expect":{"route":["follow_up.interpret","follow_up.judge"],"contains":["total_counts"]}}]}
+{"id":"segment-clicked-new","tags":["segment","upload"],"upload":"haley","turns":[{"text":"画 n_genes 的分布","expect":{"route":"query.distribution"}},{"text":"下一步呢","new_topic":true,"expect":{"following":false}}]}
+{"id":"segment-long-chain-en","tags":["segment","follow_up","upload","english"],"upload":"haley","turns":[{"text":"evaluate the batch effect","expect":{"route":"batch_menu"}},{"text":"7","expect":{"route":"c4.batch"}},{"text":"what is the reference pca","expect":{"route":"follow_up.explain","following":true}},{"text":"what's the parameter for this test","expect":{"route":"follow_up.params","following":true}},{"text":"what does kBET mean","expect":{"route":["batch_explain","follow_up.explain"]}},{"text":"and the neighbours?","expect":{"route":"follow_up.explain","following":true}},{"text":"what next","expect":{"route":["follow_up.next","batch_advice","follow_up.judge"]}},{"text":"by the way, how many cells are in this file","expect":{"route":["query.*","metadata.*"],"following":false,"contains":["838"]}}]}
+{"id":"harmony-zh","tags":["harmony","upload"],"upload":"haley","turns":[{"text":"帮我去除批次效应","expect":{"route":"ask.harmony","contains":["obs.sample","theta","lambda","X_pca_harmony","现有的 X_pca"],"not_contains":["X_pca_new"]}},{"text":"theta 1","expect":{"route":"ask.harmony","contains_any":["混合）：1","more): 1"]}},{"text":"批次用 condition","expect":{"route":"ask.harmony","contains":["obs.condition"]}},{"text":"确认","expect":{"route":"c4.embedding"}}]}
+{"id":"harmony-en","tags":["harmony","upload","english"],"upload":"haley","turns":[{"text":"remove the batch effect with harmony","expect":{"route":"ask.harmony"}},{"text":"use the existing X_pca and skip the umap","expect":{"route":"ask.harmony","contains_any":["现有的 X_pca","existing X_pca"],"not_contains":["X_umap_harmony"]}},{"text":"yes","expect":{"route":"c4.embedding"}}]}
+{"id":"harmony-bad-value","tags":["harmony","upload"],"upload":"haley","turns":[{"text":"用 harmony 校正一下批次","expect":{"route":"ask.harmony"}},{"text":"theta 50","expect":{"route":"ask.harmony","contains_any":["0–10","0 and 10"]}},{"text":"取消","expect":{"route":"ask.harmony","contains":["没有做 Harmony"]}}]}
+{"id":"harmony-not-evaluation","tags":["harmony","batch","upload"],"upload":"haley","turns":[{"text":"评估一下批次效应","expect":{"route":"batch_menu"}}]}
+{"id":"harmony-not-evaluation-en","tags":["harmony","batch","upload","english"],"upload":"haley","turns":[{"text":"how strong is the batch effect","expect":{"route":"batch_menu"}}]}
+{"id":"harmony-no-file","tags":["harmony"],"turns":[{"text":"去批次","expect":{"route":"ask.harmony","contains":["请先"]}}]}
+{"id":"judge-harmony-real","tags":["judge","harmony","upload","english","real"],"upload":"merfish_harmony","turns":[{"text":"Do you think the batch effect removal is successful？","expect":{"route":"follow_up.judge","contains":["0.29","platform"]}},{"text":"why","expect":{"route":"follow_up.judge"}}]}
+{"id":"judge-harmony-zh","tags":["judge","harmony","upload"],"upload":"merfish_harmony","turns":[{"text":"这次去批次成功了吗","expect":{"route":"follow_up.judge","contains":["0.01","0.29"]}},{"text":"那 theta 是什么意思","expect":{"route":"follow_up.explain"}}]}
+{"id":"judge-after-plot-choice","tags":["judge","harmony","upload","english","real"],"upload":"merfish_harmony","turns":[{"text":"draw a umap","expect":{"route":"ask.embedding"}},{"text":"1","expect":{"route":"query.embedding"}},{"text":"Do you think the batch effect removal is successful？","expect":{"route":"follow_up.judge"}}]}
+{"id":"judge-distribution","tags":["judge","upload"],"upload":"haley","turns":[{"text":"画 n_genes 的分布","expect":{"route":"query.distribution"}},{"text":"你觉得这些细胞质量怎么样","expect":{"route":"follow_up.judge","contains":["MAD"]}}]}
+{"id":"batch-no-embedding","tags":["batch","upload","english"],"upload":"merfish","turns":[{"text":"evaluate the batch effect","expect":{"route":"batch_menu"}},{"text":"123","expect":{"contains_any":["计算 PCA","compute PCA"],"not_contains":["Unintegrated","未整合"]}}],"note":"没有 PCA 也没有校正后的嵌入：不再自己算一个未整合 PCA 来打分"}
+{"id":"harmony-rerun","tags":["harmony","upload","english"],"upload":"merfish_harmony","turns":[{"text":"remove the batch effect","expect":{"route":"ask.harmony","contains":["X_pca_harmony_theta2_lambda1"],"not_contains":["_new","not recomputed","不重新计算"]}},{"text":"theta 4","expect":{"route":"ask.harmony","contains":["X_pca_harmony_theta4_lambda1"]}}],"note":"参数写进名字：几轮 Harmony 不互相覆盖"}
+{"id":"benchmark-it","tags":["batch","upload","english"],"upload":"merfish_harmony","turns":[{"text":"benchmark it","expect":{"route":"batch_menu"}}],"note":"Harmony 之后说 benchmark it 是批次评估，不是分布图"}

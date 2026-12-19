@@ -1,0 +1,129 @@
+{"text": "Can you help me project current data to ZMAP?", "expect": "map_zmap"}
+{"text": "把我上传的细胞投到参考里看看", "expect": "map_zmap"}
+{"text": "我想知道我的数据在 ZMAP 空间里的位置", "expect": "map_zmap"}
+{"text": "对齐到参考图谱", "expect": "map_zmap"}
+{"text": "put my dataset on the reference umap", "expect": "map_zmap"}
+{"text": "place these cells onto the atlas", "expect": "map_zmap"}
+{"text": "map my cells to the zebrafish atlas", "expect": "map_zmap"}
+{"text": "project onto zmap please", "expect": "map_zmap"}
+{"text": "把数据和参考整合一下", "expect": "map_zmap"}
+{"text": "能不能把这个文件映射到斑马鱼图谱", "expect": "map_zmap"}
+{"text": "帮这些细胞注上类型", "expect": "annotate_zmap"}
+{"text": "用参考给我的数据做 label transfer", "expect": "annotate_zmap"}
+{"text": "每个细胞是什么类型？帮我预测", "expect": "annotate_zmap"}
+{"text": "给细胞加上 ZMAP 的细胞类型", "expect": "annotate_zmap"}
+{"text": "can you label the cell types for me", "expect": "annotate_zmap"}
+{"text": "predict celltypes using zmap", "expect": "annotate_zmap"}
+{"text": "annotate cells", "expect": "annotate_zmap"}
+{"text": "guess the stage of each cell from the reference", "expect": "annotate_zmap"}
+{"text": "做一下细胞注释", "expect": "annotate_zmap"}
+{"text": "细胞类型自动识别", "expect": "annotate_zmap"}
+{"text": "这里面有多少双细胞？帮我算", "expect": "doublets"}
+{"text": "找一下 doublets", "expect": "doublets"}
+{"text": "跑 doublet 检测", "expect": "doublets"}
+{"text": "双细胞打分", "expect": "doublets"}
+{"text": "can you compute a doublet score", "expect": "doublets"}
+{"text": "check for doublets", "expect": "doublets"}
+{"text": "which cells are doublets, compute it", "expect": "doublets"}
+{"text": "scrublet this file", "expect": "doublets"}
+{"text": "去双细胞", "expect": "doublets"}
+{"text": "帮我判断哪些是 doublet", "expect": "doublets"}
+{"text": "再算一个 umap", "expect": "compute_embedding"}
+{"text": "knn 换成 30 重新做 umap", "expect": "compute_embedding"}
+{"text": "重新做降维", "expect": "compute_embedding"}
+{"text": "算个 PCA", "expect": "compute_embedding"}
+{"text": "recalculate the UMAP", "expect": "compute_embedding"}
+{"text": "redo umap with n_neighbors 50", "expect": "compute_embedding"}
+{"text": "compute pca", "expect": "compute_embedding"}
+{"text": "rebuild the embedding with new parameters", "expect": "compute_embedding"}
+{"text": "用新参数生成 umap", "expect": "compute_embedding"}
+{"text": "umap 重做一次", "expect": "compute_embedding"}
+{"text": "画个 umap 看看", "expect": "plot_embedding"}
+{"text": "UMAP 按样本着色", "expect": "plot_embedding"}
+{"text": "PCA 画出来", "expect": "plot_embedding"}
+{"text": "展示一下 umap", "expect": "plot_embedding"}
+{"text": "show umap", "expect": "plot_embedding"}
+{"text": "draw umap", "expect": "plot_embedding"}
+{"text": "plot pca colored by condition", "expect": "plot_embedding"}
+{"text": "can I see the UMAP", "expect": "plot_embedding"}
+{"text": "umap 图", "expect": "plot_embedding"}
+{"text": "把 X_pca 画出来", "expect": "plot_embedding"}
+{"text": "WT 和 RA 有什么基因差异", "expect": "differential_expression"}
+{"text": "做 DE", "expect": "differential_expression"}
+{"text": "找 marker", "expect": "differential_expression"}
+{"text": "PSM 的 marker 基因有哪些", "expect": "zmap_markers"}
+{"text": "DE between groups", "expect": "differential_expression"}
+{"text": "what genes are differentially expressed", "expect": "differential_expression"}
+{"text": "markers of each cluster", "expect": "differential_expression"}
+{"text": "differential expression analysis", "expect": "differential_expression"}
+{"text": "RA 组上调的基因", "expect": "differential_expression"}
+{"text": "哪些基因在两组之间显著不同", "expect": "differential_expression"}
+{"text": "cdx4 在我的数据和 ZMAP 里一样吗", "expect": "compare_reference"}
+{"text": "把 tbx6 和参考对比", "expect": "compare_reference"}
+{"text": "对比我的数据和 zmap 的 sox10", "expect": "compare_reference"}
+{"text": "compare tbx6 with ZMAP", "expect": "compare_reference"}
+{"text": "is cdx4 pattern consistent with the reference", "expect": "compare_reference"}
+{"text": "my data vs zmap for her1", "expect": "compare_reference"}
+{"text": "参考图谱和上传数据对比一下 cdx4", "expect": "compare_reference"}
+{"text": "线粒体比例分布", "expect": "distribution"}
+{"text": "n_genes 小提琴图", "expect": "distribution"}
+{"text": "total_counts 箱线图", "expect": "distribution"}
+{"text": "按阈值过滤细胞", "expect": "distribution"}
+{"text": "plot distribution of n_genes", "expect": "distribution"}
+{"text": "violin of total counts", "expect": "distribution"}
+{"text": "filter out cells with high mito", "expect": "distribution"}
+{"text": "QC 分布图", "expect": "distribution"}
+{"text": "你好呀", "expect": "help"}
+{"text": "hello there", "expect": "help"}
+{"text": "你都能干什么", "expect": "help"}
+{"text": "what do you do", "expect": "help"}
+{"text": "使用说明", "expect": "help"}
+{"text": "how does this work", "expect": "help"}
+{"text": "嗨，你好", "expect": "help"}
+{"text": "help me get started", "expect": "help"}
+{"text": "cdx4 在 ZMAP 里哪里表达", "expect": "none"}
+{"text": "这个文件有多少细胞", "expect": "none"}
+{"text": "每个样本有多少细胞", "expect": "none"}
+{"text": "有哪些列", "expect": "none"}
+{"text": "is there a doublet score", "expect": "none"}
+{"text": "RA 组有多少双细胞", "expect": "none"}
+{"text": "今天天气怎么样", "expect": "chitchat"}
+{"text": "谢谢", "expect": "chitchat"}
+{"text": "n_genes 的中位数", "expect": "none"}
+{"text": "tbx6 在哪些细胞类型高表达", "expect": "none"}
+{"text": "where is sox10 expressed", "expect": "none"}
+{"text": "how many cells per condition", "expect": "none"}
+{"text": "这些细胞来自几条鱼", "expect": "none"}
+{"text": "what species is this", "expect": "none"}
+{"text": "cdx4 是高变基因吗", "expect": "none"}
+{"text": "列出所有 condition", "expect": "none"}
+{"text": "该用几个主成分做聚类", "expect": "pca_permutation"}
+{"text": "PCA 显著性检验", "expect": "pca_permutation"}
+{"text": "run parallel analysis", "expect": "pca_permutation"}
+{"text": "are my PCs better than random", "expect": "pca_permutation"}
+{"text": "随机打乱后 PC 方差对比", "expect": "pca_permutation"}
+{"text": "预测置信度不够的细胞去掉", "expect": "annotation_threshold"}
+{"text": "注释概率阈值调到 0.9", "expect": "annotation_threshold"}
+{"text": "show annotation confidence", "expect": "annotation_threshold"}
+{"text": "filter cells by prediction probability", "expect": "annotation_threshold"}
+{"text": "哪些细胞的 ZMAP 注释不可靠", "expect": "annotation_threshold"}
+{"text": "我之前画的那些基因图呢", "expect": "gene_panels"}
+{"text": "把保存的基因面板删一个", "expect": "gene_panels"}
+{"text": "list my gene plots", "expect": "gene_panels"}
+{"text": "show all genes I've drawn", "expect": "gene_panels"}
+{"text": "之前看过的基因表达图", "expect": "gene_panels"}
+{"text": "ZMAP 预测的细胞类型和我的 celltype 对得上吗", "expect": "celltype_crosstab"}
+{"text": "两种注释做个对照表", "expect": "celltype_crosstab"}
+{"text": "my labels versus zmap labels heatmap", "expect": "celltype_crosstab"}
+{"text": "compare annotations between harmony_annot and ZMAP", "expect": "celltype_crosstab"}
+{"text": "我的细胞类型在 ZMAP 里分别对应什么", "expect": "celltype_crosstab"}
+{"text": "我研究心脏发育，应该先看哪些基因", "expect": "zmap_markers"}
+{"text": "肌节里最有代表性的基因是什么", "expect": "zmap_markers"}
+{"text": "给我列一下黑色素细胞的标志基因", "expect": "zmap_markers"}
+{"text": "哪些基因能把 adaxial 和 somites 分开", "expect": "zmap_markers"}
+{"text": "myf5 标记的是哪些细胞", "expect": "zmap_markers"}
+{"text": "best marker genes for erythroid cells", "expect": "zmap_markers"}
+{"text": "I want to work on the pronephros, which genes matter most", "expect": "zmap_markers"}
+{"text": "what genes define the otic vesicle", "expect": "zmap_markers"}
+{"text": "is pax3a a marker for any cell type", "expect": "zmap_markers"}
+{"text": "ZMAP 里视网膜的特征基因", "expect": "zmap_markers"}

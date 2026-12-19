@@ -1,0 +1,16 @@
+{
+  "port": 51601,
+  "registry_dir": "registry",
+  "c4_host": "c4",
+  "c4_dir": "/path/on/cluster/ZMAP/agent/multiomics_registry",
+  "remote_python": "/path/on/cluster/anaconda3/bin/python",
+  "zmap_tools_python": "/path/on/cluster/anaconda3/envs/ZMAP-cpu/bin/python",
+  "doublet_rscript": "/path/on/cluster/anaconda3/envs/doublets/bin/Rscript",
+  "scib_python": "/path/on/cluster/anaconda3/envs/scib/bin/python",
+  "annotate_partition": "",
+  "query_engine": "first",
+  "router_engine": "first",
+  "intent_engine": "first",
+  "log": true,
+  "model_idle_seconds": 600
+}
