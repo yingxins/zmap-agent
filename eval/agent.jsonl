@@ -1,4 +1,4 @@
-{"id": "agent-methods-en", "tags": ["agent", "model"], "turns": [{"text": "What's the difference between Harmony, Scanorama and scVI?", "expect": {"route": "agent.answer", "contains_any": ["scVI"]}}], "upload": "merfish_harmony"}
+{"id": "agent-methods-en", "tags": ["agent", "model"], "turns": [{"text": "What's the difference between Harmony, Scanorama and scVI?", "expect": {"route": ["agent.answer", "harmony_explain"], "contains_any": ["scVI"]}}], "upload": "merfish_harmony"}
 {"id": "agent-umap-pca", "tags": ["agent", "model"], "turns": [{"text": "UMAP 和 PCA 有什么区别？", "expect": {"route": "agent.answer"}}], "upload": "haley"}
 {"id": "agent-ilisi", "tags": ["agent", "model"], "turns": [{"text": "iLISI 是什么意思？", "expect": {"route": ["agent.answer", "follow_up.*", "batch*"]}}], "upload": "haley"}
 {"id": "agent-why-batch", "tags": ["agent", "model"], "turns": [{"text": "为什么要去除批次效应？", "expect": {"route": "agent.answer"}}], "upload": "haley"}

@@ -357,6 +357,17 @@ def in_process(gguf):
 
         if _LLAMA is None:
             _LLAMA = Llama(model_path=gguf, n_ctx=6144, n_threads=os.cpu_count() or 2, verbose=False)
+            # Consecutive calls already reuse their common beginning. A RAM cache also keeps older prompt states, so
+            # that the dispatcher's prompt (zmap_prompt) and this reader's prompt do not push each other out; each
+            # state is a few hundred MB for this model, so it is off unless ZMAP_LLAMA_CACHE_MB asks for it.
+            megabytes = int(os.environ.get("ZMAP_LLAMA_CACHE_MB", "0"))
+            if megabytes > 0:
+                try:
+                    from llama_cpp import LlamaRAMCache
+
+                    _LLAMA.set_cache(LlamaRAMCache(capacity_bytes=megabytes << 20))
+                except ImportError:
+                    pass
         last = dict(messages[-1])
         last["content"] = last["content"] + " /no_think"
         out = _LLAMA.create_chat_completion(messages=[*messages[:-1], last], temperature=0, max_tokens=max_tokens,

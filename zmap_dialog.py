@@ -2848,9 +2848,15 @@ def step_follow_up(handler, ask):
         import zmap_parser
 
         evidence = list(topic.extra.get("evidence") or topic.reading)
+        path = None
+        if ask.upload:
+            try:
+                path = current_upload(UPLOADS, "", ask.context)[0]
+            except (MetadataInput, OSError):
+                path = None
         try:
             with zmap_parser.local_decide() as decide:
-                reply = judge(ask.text, topic, evidence, decide)
+                reply = judge(ask.text, topic, evidence, decide, path, ask.dialog.recent)
         except Exception:  # noqa: BLE001 — the model is optional: the rules' reading of the same evidence
             reply = judge(ask.text, topic, evidence, None)
         handler.send_json(200, reply)

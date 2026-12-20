@@ -74,9 +74,8 @@ SCHEMA = {
     "required": ["verdict", "summary", "reasons", "next"],
 }
 
-SYSTEM = """You are a single-cell analysis expert advising a biologist about one result.
-Answer the question with your own judgement, using ONLY the evidence given: never invent numbers, genes, columns or
-results. Copy numbers exactly as they appear in the evidence. Be direct: say whether it worked, how well, and why,
+TASK = """Judge the last result as a single-cell analysis expert advising a biologist, to answer the message.
+Use your own judgement, but ONLY the evidence given above: never invent numbers, genes, columns or results. Copy numbers exactly as they appear in the evidence. Be direct: say whether it worked, how well, and why,
 weighing ALL the evidence together (for example: mixing that improved a lot but is still far from 1 is a partial
 success; a batch that is the same as a platform, study or library is a technical difference that should be corrected,
 and a large technical gap may need a stronger correction; a batch that is the same as a stage or treatment carries
@@ -84,10 +83,10 @@ biology that should not be removed; a stable cell-type purity means no over-corr
 summary: one or two sentences with the verdict and the main reason only (no next steps there).
 reasons: at most 3, each a different point of evidence. next: at most 2 concrete steps a user can ask this tool for,
 fitted to this result (for example a stronger theta when batches are still apart).
-Write every field in {language}."""
+Write every field in the language the task names. Return {"verdict", "summary", "reasons", "next"}."""
 
 
-def judge(question, topic, evidence, decide):
+def judge(question, topic, evidence, decide, path=None, recent=()):
     """A reply with the model's judgement, or the rules' reading when the model is unavailable."""
     from zmap_topics import _reply
 
@@ -95,8 +94,9 @@ def judge(question, topic, evidence, decide):
     reading = None
     if decide is not None:
         lang = "Chinese (简体中文)" if language() == "zh" else "English"
-        messages = [{"role": "system", "content": SYSTEM.replace("{language}", lang)},
-                    {"role": "user", "content": evidence_text(topic, evidence) + f"\n\nQuestion: {question}"}]
+        from zmap_prompt import messages as shared
+
+        messages = shared(path, topic, recent, "JUDGE", question, evidence=evidence, language=lang)
         try:
             reading = decide(messages, SCHEMA)
         except Exception:  # noqa: BLE001 — the rules' reading is the fallback

@@ -18,7 +18,6 @@ Without the model (not installed, ``agent_engine: off``, or an error) the rules 
 
 import os
 import re
-from pathlib import Path
 
 from zmap_i18n import T, current as language
 
@@ -121,71 +120,6 @@ def notes_for(question):
     return found[:5]
 
 
-def tools():
-    """「id: what it does」 for every tool card (zmap_cards), in English to keep the prompt short."""
-    from zmap_cards import CARDS
-
-    seen, lines = set(), []
-    for card in CARDS:
-        key = card.action or card.key
-        if key in seen:
-            continue
-        seen.add(key)
-        lines.append(f"- {key}: {card.title_en or card.title}. {card.summary_en or card.summary}")
-    lines.append("- data_query: counts, lists, summaries, cross-tables, gene expression and statistics computed "
-                 "from the selected file (cells per group, which columns/labels/genes exist, means, fractions).")
-    lines.append("- zmap_lookup: facts from the ZMAP zebrafish atlas or Zebrahub (where a gene is expressed, cell "
-                 "types and stages in the reference).")
-    return "\n".join(lines)
-
-
-def file_outline(path):
-    """The selected upload in a few lines: size, obs columns (with a few labels), obsm keys, layers."""
-    import h5py
-
-    from zmap_h5ad import child, frame_info
-
-    lines = [f"Selected file: {Path(path).name}"]
-    try:
-        with h5py.File(path, "r") as dataset:
-            obs = child(dataset, "obs")
-            n_obs, _, columns = frame_info(obs)
-            n_vars = frame_info(child(dataset, "var"))[0]
-            lines.append(f"{n_obs} cells x {n_vars} genes")
-            shown = []
-            for name in list(columns)[:25]:
-                node = obs[name] if name in obs else None
-                labels = ""
-                if isinstance(node, h5py.Group) and "categories" in node:
-                    cats = [c.decode() if isinstance(c, bytes) else str(c) for c in node["categories"][:6]]
-                    labels = f" ({len(node['categories'])} labels, e.g. {', '.join(cats)})"
-                shown.append(name + labels)
-            lines.append("obs columns: " + "; ".join(shown))
-            if "obsm" in dataset:
-                lines.append("obsm (embeddings): " + ", ".join(dataset["obsm"].keys()))
-            if "layers" in dataset:
-                lines.append("layers: " + (", ".join(dataset["layers"].keys()) or "none"))
-    except (OSError, KeyError, TypeError, ValueError):
-        pass
-    return "\n".join(lines)
-
-
-def context_text(path, topic, recent):
-    from zmap_judge import evidence_text
-
-    parts = []
-    if path is not None:
-        parts.append(file_outline(path))
-    else:
-        parts.append("No file is selected.")
-    if topic is not None:
-        parts.append("Last result:\n" + evidence_text(topic, list(topic.extra.get("evidence") or [])))
-    if recent:
-        parts.append("Last turns:\n" + "\n".join(f"Q: {r.get('question')}\nA: {str(r.get('reply'))[:300]}"
-                                                 for r in recent[-3:]))
-    return "\n\n".join(parts)
-
-
 ROUTE_SCHEMA = {
     "type": "object",
     "properties": {"route": {"enum": ["tool", "answer"]}, "tool": {"type": "string", "maxLength": 32}},
@@ -194,24 +128,19 @@ ROUTE_SCHEMA = {
 ANSWER_SCHEMA = {"type": "object", "properties": {"answer": {"type": "string", "maxLength": MAX_ANSWER}},
                  "required": ["answer"]}
 
-ROUTE_SYSTEM = """You route messages inside ZMAP Agent, a local app for zebrafish single-cell data (the ZMAP atlas
-and the user's own .h5ad files). Its tools compute things exactly:
-{tools}
-
-route "tool" (with the tool id) when the message asks for something a tool does, or needs numbers, genes, labels,
-plots or results from the user's data or the ZMAP atlas that are not in the context.
-route "answer" (tool "") when it can be answered from general knowledge and the context: explaining concepts,
-methods or parameters, comparing methods, interpreting results already in the context, advice on what to do next,
+ROUTE_TASK = """Route the message. Return route "tool" (with the tool id) when it asks for something a tool does,
+or needs numbers, genes, labels, plots or results from the user's data or the ZMAP atlas that are not given above.
+Return route "answer" (tool "") when it can be answered from general knowledge and what is given above: explaining
+concepts, methods or parameters, comparing methods, interpreting a result given above, advice on what to do next,
 how to use this app, general biology, or anything unrelated to this app."""
 
-ANSWER_SYSTEM = """You are the assistant inside ZMAP Agent, a local app for zebrafish single-cell data (the ZMAP atlas
-and the user's own .h5ad files). Answer the user's message in {language}, concisely and concretely (short paragraphs
-or lines starting with "· "). When reference notes are given, base the answer on them and do not contradict them;
-if you are not sure about something, say so instead of guessing. Never invent numbers, genes, columns or results about the user's data: only copy
-numbers that appear in the context. When a computation would help, name the request to type in this app (for
+ANSWER_TASK = """Answer the message in the language the task names, concisely and concretely (short paragraphs or lines starting
+with "· "). When reference notes are given, base the answer on them and do not contradict them; if you are not sure
+about something, say so instead of guessing. Never invent numbers, genes, columns or results about the user's data:
+only copy numbers that appear above. When a computation would help, name the request to type in this app (for
 example 「评估批次效应」 / "evaluate the batch effect", 「去除批次效应」 / "remove the batch effect", 「画 UMAP」 /
 "plot the UMAP"). If the message has nothing to do with single-cell analysis, zebrafish biology or this app, say in
-one sentence that you can only help with those."""
+one sentence that you can only help with those. Return {"answer": ...}."""
 
 
 def _allowed(context):
@@ -235,14 +164,13 @@ def clean(answer, context):
 
 
 def dispatch(question, path, topic, recent, decide):
-    """("tool", tool) | ("answer", text) | (None, None) when the model gives nothing usable.
+    """("tool", tool) | ("answer", (text, from_notes)) | (None, None) when the model gives nothing usable.
 
-    Two calls: a short routing decision (tools listed), then — only for an answer — the answer itself (no tool
-    list, so it starts sooner)."""
-    context = context_text(path, topic, recent)
-    user = f"Context:\n{context}\n\nUser message: {question}"
-    route = call(decide, [{"role": "system", "content": ROUTE_SYSTEM.replace("{tools}", tools())},
-                          {"role": "user", "content": user}], ROUTE_SCHEMA, 40)
+    Two calls with the same beginning (zmap_prompt): a short routing decision, then — only for an answer — the
+    answer itself, which reuses the cached beginning of the first."""
+    from zmap_prompt import messages
+
+    route = call(decide, messages(path, topic, recent, "ROUTE", question), ROUTE_SCHEMA, 40)
     if not isinstance(route, dict):
         return None, None
     if route.get("route") == "tool":
@@ -251,11 +179,9 @@ def dispatch(question, path, topic, recent, decide):
         return None, None
     lang = "Chinese (简体中文)" if language() == "zh" else "English"
     notes = notes_for(question)
-    if notes:
-        user = "Reference notes (accurate, from this app):\n" + "\n".join(f"- {n}" for n in notes) + "\n\n" + user
-    out = call(decide, [{"role": "system", "content": ANSWER_SYSTEM.replace("{language}", lang)},
-                        {"role": "user", "content": user}], ANSWER_SCHEMA, 520)
-    text = clean((out or {}).get("answer") if isinstance(out, dict) else "", context + "\n".join(notes))
+    asked = messages(path, topic, recent, "ANSWER", question, notes=notes, language=lang)
+    out = call(decide, asked, ANSWER_SCHEMA, 520)
+    text = clean((out or {}).get("answer") if isinstance(out, dict) else "", asked[1]["content"])
     return ("answer", (text, bool(notes))) if text else (None, None)
 
 
