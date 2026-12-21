@@ -177,26 +177,39 @@ def choose_columns(columns, text, kind):
     else:
         raise NotDifferential(T("obs.{0} 有 {1} 组（{2}），请说比较哪两组，例如「{3} 和 {4}」。", condition, len(levels),
                                 "、".join(map(str, levels[:8])), levels[0], levels[1]))
-    # the replicates: a column nested in the condition with at least two values per compared group
-    def replicate_score(name):
-        if name == condition:
-            return None
+    sample = replicate_column(columns, condition, (reference, test), named)
+    celltype = celltype_column(columns, condition, sample, named)
+    return condition, [str(reference), str(test)], sample, celltype
+
+
+def replicate_column(columns, condition, groups, named=()):
+    """The replicates: a column nested in the condition with at least two values per compared group."""
+    if condition not in columns or any(g is None for g in groups):
+        return None
+
+    def score(name):
+        if name == condition or not (name in named or SAMPLE_NAMES.search(name)):
+            return None                      # clusters nested in a cell type are not replicates
         owner = _nested(columns[name], columns[condition])
         if owner is None:
             return None
-        per = {g: sum(1 for c in owner.values() if c == g) for g in (reference, test)}
+        per = {g: sum(1 for c in owner.values() if str(c) == str(g)) for g in groups}
         if min(per.values()) < 2:
             return None
         return (0 if name in named else 1, 0 if SAMPLE_NAMES.search(name) else 1, len(owner))
 
-    scored = sorted((score, name) for name in columns if (score := replicate_score(name)) is not None)
-    sample = scored[0][1] if scored else None
-    # the cell types: a label column that is neither of the above
-    def type_score(name):
+    scored = sorted((value, name) for name in columns if (value := score(name)) is not None)
+    return scored[0][1] if scored else None
+
+
+def celltype_column(columns, condition, sample, named=()):
+    """The cell types: a label column that is neither the condition nor the replicates."""
+    def score(name):
         if name in (condition, sample):
             return None
         n = len({v for v in columns[name] if v is not None})
-        if not 2 <= n <= 200 or _nested(columns[name], columns[condition]) is not None and n <= 12:
+        if not 2 <= n <= 200 or (condition in columns and _nested(columns[name], columns[condition]) is not None
+                                 and n <= 12):
             return None
         if not CELLTYPE_NAMES.search(name) and name not in named:
             return None
@@ -204,9 +217,8 @@ def choose_columns(columns, text, kind):
             2 if re.search(r"tissue|lineage", name, re.I) else 3
         return (rank, n)
 
-    typed = sorted((score, name) for name in columns if (score := type_score(name)) is not None)
-    celltype = typed[0][1] if typed else None
-    return condition, [str(reference), str(test)], sample, celltype
+    typed = sorted((value, name) for name in columns if (value := score(name)) is not None)
+    return typed[0][1] if typed else None
 
 
 def per_group_samples(columns, plan):
@@ -563,8 +575,11 @@ def read_table(gzip_b64):
     rows = []
     for row in csv.DictReader(io.StringIO(text)):
         number = lambda key: (float(row[key]) if row.get(key) not in (None, "", "nan", "NaN") else None)
+        base = number("log_cpm") if row.get("log_cpm") not in (None, "") else number("base_mean")
+        if base is not None and row.get("log_cpm") in (None, ""):
+            base = float(np.log10(base + 1))
         rows.append({"gene": row.get("gene") or row.get("") or "", "cell_type": row.get("cell_type"),
-                     "log2fc": number("log2fc"), "p": number("p"), "fdr": number("fdr")})
+                     "log2fc": number("log2fc"), "p": number("p"), "fdr": number("fdr"), "a": base})
     return rows, text
 
 
@@ -574,6 +589,13 @@ def replicates_hint(dataset, column, labels):
         columns, _ = obs_columns(dataset)
     except Exception:  # noqa: BLE001
         return ""
+    if column not in columns:
+        return ""
+    name = replicate_column(columns, column, tuple(labels))
+    if not name:
+        return ""
+    return T("这里每个细胞算一个样本，细胞之间并不独立，p 值偏小。obs.{0} 看起来是生物学重复（每组至少 2 个），更可靠的是 pseudobulk："
+             "说「用 DESeq2 做 {1} 和 {2} 的差异表达」或「用 edgeR 做…」。", name, labels[0], labels[1])
     if column not in columns:
         return ""
     for name in columns:

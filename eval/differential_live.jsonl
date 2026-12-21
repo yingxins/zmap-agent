@@ -4,3 +4,6 @@
 {"id":"live-de-request-en","tags":["differential","upload","english"],"upload":"haley","text":"Can you run a pseudobulk DESeq2 comparison of RA vs WT?","expect":{"route":"ask.differential","contains":["PyDESeq2"]}}
 {"id":"live-da-en","tags":["differential","upload","english"],"upload":"haley","text":"Do cell type proportions differ between RA and WT?","expect":{"route":"ask.differential"}}
 {"id":"live-da-followup","tags":["differential","upload","multiturn"],"upload":"haley","turns":[{"text":"RA 和 WT 的细胞比例有没有变化","expect":{"route":"ask.differential"}},{"text":"确认","expect":{"route":"differential.propeller"}},{"text":"为什么没有显著的？","expect":{"route":["follow_up.*","agent.answer"]}}]}
+{"id":"live-pre-request","tags":["preprocess","upload"],"upload":"haley","text":"能帮我把数据按 ZMAP 的方式预处理吗？","expect":{"route":"ask.preprocess","contains":["layers/raw_nolog"]}}
+{"id":"live-pre-state","tags":["preprocess","upload"],"upload":"haley","text":"这个数据有没有标准化过？","expect":{"route":"preprocess_state"}}
+{"id":"live-de-plan","tags":["differential","upload"],"upload":"haley","text":"RA 处理后哪些基因上调了？","expect":{"route":"ask.differential","contains":["RA 相对 WT"]}}

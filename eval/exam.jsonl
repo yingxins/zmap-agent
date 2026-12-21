@@ -16,7 +16,7 @@
 {"id":"B3-pc1-pc3","tags":["plot","pca"],"upload":"haley","turns":[{"text":"PC1 和 PC3 的散点图","expect":{"route":"ask.embedding","contains":["X_pca"]}},{"text":"1","expect":{"route":"query.embedding","contains":["第 1 和第 3 维"]}}],"note":"按用户要求，文件已有嵌入时先问画现有的还是重算；原题期望直接出图是出题错误"}
 {"id":"B4-gene-panels","tags":["plot","panels"],"upload":"haley","turns":[{"text":"画 X_umap","expect":{"route":"query.embedding"}},{"text":"tbx16 的表达呢","expect":{"route":"query.embedding","contains":["tbx16"]}},{"text":"sox10 呢","expect":{"route":"query.embedding","contains":["sox10"]}},{"text":"看看之前画过的基因","expect":{"route":"query.gene_panels","contains":["sox10","tbx16"]}}]}
 {"id":"B5-pca-variance","tags":["pca"],"upload":"haley","text":"PCA 前几个主成分各解释多少方差","expect":{"route":["query.*"],"contains":["PC1 2.0%"]}}
-{"id":"C1-de-up","tags":["analysis"],"upload":"haley","text":"RA 相对 WT 上调了哪些基因","expect":{"route":"query.differential_expression","contains":["cyp26a1"]}}
+{"id":"C1-de-up","tags":["analysis"],"upload":"haley","text":"RA 相对 WT 上调了哪些基因","expect":{"route":"ask.differential","contains":["RA 相对 WT"]},"note":"差异表达先确认方法和作图（2026-12 起）"}
 {"id":"C2-markers-psm","tags":["analysis","english"],"upload":"haley","text":"find marker genes for PSM","expect":{"route":["query.marker_genes","query.differential_expression"]}}
 {"id":"C3-perm","tags":["pca"],"upload":"haley","text":"做 PCA 置换检验，用前 30 个 PC","expect":{"route":"query.pca_permutation"}}
 {"id":"D1-assigned","tags":["annotated"],"upload":"annotated","text":"多少细胞拿到了 ZMAP 的细胞类型","expect":{"route":["query.*","metadata.*"],"contains":["490"]}}

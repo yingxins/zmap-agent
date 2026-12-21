@@ -108,16 +108,35 @@ def _harmony(value, text):
 def _differential(value, text):
     import copy
 
-    from zmap_differential import NotDifferential, update
+    import zmap_de
+    import zmap_differential
+    from zmap_differential import NotDifferential
     from zmap_harmony import CANCEL, CONFIRM
     from zmap_lexicon import normalized
 
     lower = normalized(text)
     if CONFIRM.search(lower) or CANCEL.search(lower):
         return True
+    module = zmap_de if value[1].get("kind") == "de" else zmap_differential
+    try:
+        return bool(module.update(copy.deepcopy(value[1]), text))
+    except NotDifferential:
+        return True
+
+
+def _preprocess(value, text):
+    import copy
+
+    from zmap_harmony import CANCEL, CONFIRM
+    from zmap_lexicon import normalized
+    from zmap_preprocess import NotPreprocess, update
+
+    lower = normalized(text)
+    if CONFIRM.search(lower) or CANCEL.search(lower):
+        return True
     try:
         return bool(update(copy.deepcopy(value[1]), text))
-    except NotDifferential:
+    except NotPreprocess:
         return True
 
 
@@ -163,6 +182,7 @@ QUESTIONS = (
     Question("pending_params", _params),
     Question("pending_harmony", _harmony),
     Question("pending_differential", _differential),
+    Question("pending_preprocess", _preprocess),
     Question("pending_save", _save, blocking=False),
     Question("pending_intent", _intent),
     Question("pending_which", _which, remembered=False),

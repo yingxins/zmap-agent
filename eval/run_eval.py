@@ -83,6 +83,7 @@ def install_stubs(stack, recorder):
     def call_annotate(args, upload=None, timeout=60):
         layer = args[args.index("--count-layer") + 1] if "--count-layer" in args else None
         workflow = "project" if "--projection" in args else ("differential" if "differential" in args else
+                                                             "preprocess" if "preprocess" in args else
                                                              "doublets" if "doublets" in args else
                                                              "embedding" if "embedding" in args else
                                                              "batch" if "batch" in args else "annotate")
@@ -155,6 +156,10 @@ def classify(reply, events):
         return "ask.harmony"
     if routing.get("method") == "differential_question":
         return "ask.differential"
+    if routing.get("method") == "preprocess_question":
+        return "ask.preprocess"
+    if routing.get("method") == "preprocess_state":
+        return "preprocess_state"
     if routing.get("method") == "differential_explain":
         return "differential_explain"
     if routing.get("method") == "differential":

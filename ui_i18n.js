@@ -132,6 +132,15 @@ const ZmapLang = (() => {
     "{0} 中较低（{1}）": "Lower in {0} ({1})",
     "{0} 中较高（{1}）": "Higher in {0} ({1})",
     "纳入概率 {0}": "inclusion probability {0}",
+    "虚线为 |log2FC| {0}；彩色点为 FDR < {1} 的基因，标出变化最大的几个。":
+      "Dotted lines mark |log2FC| {0}; coloured points are genes at FDR < {1}, the largest changes labelled.",
+    "{0} · {1}<br>表达比例 {2}<br>平均 {3}": "{0} · {1}<br>expressing {2}<br>mean {3}",
+    "平均": "Mean",
+    "点的大小是表达该基因的细胞比例，颜色是平均表达（{0}）。": "Dot size is the share of cells expressing the gene; colour is the mean expression ({0}).",
+    "纵轴是表达值（{0}）；{1}。": "The y axis is the expression ({0}); {1}.",
+    "标出离散度最高的几个高变基因。": "The most dispersed highly variable genes are labelled.",
+    "其他基因（{0}）": "Other genes ({0})",
+    "高变基因（{0}）": "Highly variable genes ({0})",
     "空间 FDR {0}": "spatial FDR {0}",
     "每个点是一个邻域；深色为空间 FDR < 0.1（橙色变多，蓝色变少）。":
       "Each point is a neighbourhood; dark = spatial FDR < 0.1 (orange up, blue down).",

@@ -30,8 +30,8 @@ import sys
 import tempfile
 
 RUNS = Path.cwd() / "runs" / "zmap_annotate"
-RUN_ID = re.compile(r"(?:annot|dbl|emb|bat|dif)-[0-9a-f]{24}")
-PREFIX = {"annotate": "annot-", "doublets": "dbl-", "embedding": "emb-", "batch": "bat-", "differential": "dif-"}
+RUN_ID = re.compile(r"(?:annot|dbl|emb|bat|dif|pre)-[0-9a-f]{24}")
+PREFIX = {"annotate": "annot-", "doublets": "dbl-", "embedding": "emb-", "batch": "bat-", "differential": "dif-", "preprocess": "pre-"}
 DOUBLET_METHODS = ("scrublet", "scdblfinder")
 R_SCRIPT = r"""
 suppressPackageStartupMessages({library(Matrix); library(SingleCellExperiment); library(scDblFinder)})
@@ -89,6 +89,7 @@ def check_tools(python, analysis="annotate", rscript=""):
                          "print(sys.modules['zmap.predict.baseline2'].__file__)",
              "doublets": "import scanpy as sc; assert hasattr(sc.pp, 'scrublet'); print(sc.__file__)",
              "embedding": "import scanpy as sc, umap; print(sc.__version__, umap.__version__)",
+             "preprocess": "import scanpy as sc, importlib.metadata as m; print(m.version('scanpy'))",
              "harmony": "import scanpy as sc, umap, harmonypy, importlib.metadata as m; "
                         "print(sc.__version__, umap.__version__, m.version('harmonypy'))",
              "scanorama": "import scanpy as sc, umap, scanorama, importlib.metadata as m; "
@@ -234,6 +235,10 @@ def plan(args, code):
         identity = dict(identity, projection=False, batch=spec)
     if difference is not None:
         identity = dict(identity, projection=False, differential=difference, rscript=rscript)
+    if args.analysis == "preprocess":
+        spec = json.loads(args.preprocess or "{}")
+        validate_preprocess(spec)
+        identity = dict(identity, projection=False, preprocess=spec)
     run_id = PREFIX[args.analysis] + sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:24]
     record = dict(identity, analysis="zmap_annotate" if args.analysis == "annotate" else args.analysis, run_id=run_id,
                   name=args.name, size=args.size, partition=args.partition)
@@ -320,6 +325,8 @@ def fetch(run_dir):
             reply["embedding_npz_b64"] = base64.b64encode((run_dir / "embedding.npz").read_bytes()).decode("ascii")
         if (run_dir / "differential.csv.gz").is_file():
             reply["differential_csv_gzip_b64"] = base64.b64encode((run_dir / "differential.csv.gz").read_bytes()).decode("ascii")
+        if (run_dir / "preprocess.npz").is_file():
+            reply["preprocess_npz_b64"] = base64.b64encode((run_dir / "preprocess.npz").read_bytes()).decode("ascii")
         if (run_dir / "background.npz").is_file():
             reply["background_npz_b64"] = base64.b64encode((run_dir / "background.npz").read_bytes()).decode("ascii")
     return reply
@@ -679,7 +686,12 @@ def validate_differential(spec):
           and all(isinstance(g, str) and g for g in spec["groups"]) and spec["groups"][0] != spec["groups"][1]
           and isinstance(spec.get("celltype_key") or "", str))
     if ok and spec["method"] in ("pydeseq2", "edger"):
-        ok = 1 <= int(spec.get("min_cells", 10)) <= 1000 and spec.get("matrix_kind") == "counts"
+        ok = 1 <= int(spec.get("min_cells", 10)) <= 1000 and spec.get("matrix_kind") == "counts" \
+            and 5 <= int(spec.get("top_n", 20)) <= 100 and isinstance(spec.get("heatmap", False), bool)
+    only = spec.get("only") if isinstance(spec, dict) else None
+    if ok and only is not None:
+        ok = isinstance(only, dict) and len(only) <= 5 and all(
+            isinstance(k, str) and isinstance(v, list) and v and all(isinstance(x, str) for x in v) for k, v in only.items())
     if ok and spec["method"] in ("milo", "sccoda"):
         ok = bool(spec.get("celltype_key"))
     if ok and spec["method"] == "milo":
@@ -700,6 +712,8 @@ def _groups_of(adata, spec):
     keep = adata.obs[keys].notna().all(axis=1).to_numpy().copy()   # cells without a sample or label take no part
     text = lambda key: adata.obs[key].astype(object).astype(str)
     keep &= text(cond).isin([reference, test]).to_numpy()
+    for column, values in (spec.get("only") or {}).items():             # 「神经嵴里 RA 和 WT」: only those cells
+        keep &= text(column).isin(values).to_numpy()
     adata = adata[keep].copy()
     for key in keys:
         adata.obs[key] = adata.obs[key].astype(object).astype(str)
@@ -880,6 +894,7 @@ def compute_differential(run_dir, record):
     import os
 
     import anndata as ad
+    import numpy as np
 
     spec = record["differential"]
     adata = ad.read_h5ad(run_dir / "input.h5ad")
@@ -912,11 +927,24 @@ def compute_differential(run_dir, record):
             frames.append(table)
             significant = table[table["fdr"] < 0.05]
             top = significant.sort_values("fdr").head(15)
+            heatmap = None
+            if spec.get("heatmap"):
+                half = max(int(spec.get("top_n", 20)) // 2, 1)
+                ranked = table.dropna(subset=["fdr"]).sort_values("fdr")
+                chosen = list(ranked[ranked["log2fc"] > 0]["gene"].head(half)) + \
+                    list(ranked[ranked["log2fc"] < 0]["gene"].head(half))
+                if chosen:
+                    cpm = frame.div(frame.sum(axis=1).clip(lower=1), axis=0) * 1e6
+                    order = meta.sort_values("condition", key=lambda c: c.map({spec["groups"][0]: 0}).fillna(1)).index
+                    block = np.log2(cpm.loc[order, chosen] + 1)
+                    heatmap = {"genes": [str(g) for g in chosen], "samples": [str(x) for x in order],
+                               "conditions": [str(meta.loc[x, "condition"]) for x in order],
+                               "values": [[round(float(v), 4) for v in block[g]] for g in chosen]}
             summaries.append({"cell_type": name, "samples": meta["condition"].value_counts().to_dict(),
                               "n_cells": int(meta["n_cells"].sum()), "tested": int(len(table)),
                               "up": int((significant["log2fc"] > 0).sum()), "down": int((significant["log2fc"] < 0).sum()),
                               "top": [{"gene": r.gene, "log2fc": round(float(r.log2fc), 3), "fdr": float(r.fdr)}
-                                      for r in top.itertuples()]})
+                                      for r in top.itertuples()], "heatmap": heatmap})
         import pandas as pd
 
         if frames:
@@ -936,6 +964,97 @@ def compute_differential(run_dir, record):
     write_json(run_dir / "result.json", extra)
 
 
+def validate_preprocess(spec):
+    """The preprocessing job's settings (zmap_preprocess.job_spec), checked before anything runs."""
+    hvg, scale = spec.get("hvg") or {}, spec.get("scale") or {}
+    try:
+        ok = (isinstance(spec, dict) and 1e2 <= float(spec.get("target_sum", 1e6)) <= 1e8
+              and isinstance(spec.get("log1p"), bool)
+              and hvg.get("mode") in ("compute", "reuse", "skip")
+              and (hvg.get("mode") != "compute" or (200 <= int(hvg.get("n_top_genes", 2000)) <= 20000
+                                                    and hvg.get("flavor") in ("seurat", "cell_ranger", "seurat_v3")))
+              and isinstance(hvg.get("batch_key") or "", str)
+              and isinstance(scale.get("do"), bool) and 0 < float(scale.get("max_value", 10)) <= 100
+              and isinstance(scale.get("zero_center", True), bool)
+              and not (scale.get("do") and hvg.get("mode") == "skip"))
+    except (TypeError, ValueError):
+        ok = False
+    if not ok:
+        raise ValueError("预处理的参数无效。")
+
+
+def compute_preprocess(run_dir, record):
+    """Inside the job: the ZMAP query preprocessing (each cell scaled to target_sum, natural log1p; zmap-tools
+    preprocess_adata_query), then the highly variable genes and the scaling statistics of those genes.
+    Only the numbers go back (per-cell totals, the HVG table, per-gene mean and sd): the local side rebuilds the
+    normalised matrix from them, so the full matrix never has to cross the network twice."""
+    import importlib.metadata
+
+    import anndata as ad
+    import numpy as np
+    import scanpy as sc
+    import scipy.sparse as sp
+
+    spec = record["preprocess"]
+    adata = ad.read_h5ad(run_dir / "input.h5ad")
+    layer = record.get("count_layer") or ""
+    counts = adata.layers[layer] if layer else adata.X
+    counts = sp.csr_matrix(counts, dtype=np.float32) if not sp.issparse(counts) else counts.tocsr().astype(np.float32)
+    values = counts.data
+    if values.size and (values < 0).any():
+        raise ValueError(f"{'layers/' + layer if layer else 'X'} 里有负数，不是原始计数。")
+    non_integer = float(np.mean(np.abs(values - np.round(values)) > 1e-3)) if values.size else 0.0
+    totals = np.asarray(counts.sum(axis=1), dtype=np.float64).ravel()
+    batch = (spec.get("hvg") or {}).get("batch_key") or ""
+    obs = adata.obs[[batch]].astype(str) if batch else None
+    work = ad.AnnData(X=counts.copy(), obs=obs, var=adata.var[[]])
+    target = float(spec.get("target_sum", 1e6))
+    scale_rows = np.divide(target, totals, out=np.ones_like(totals), where=totals > 0)   # empty cells stay zero
+    work.X = sp.diags(scale_rows.astype(np.float32)) @ work.X
+    if spec.get("log1p"):
+        work.X = work.X.log1p()
+    arrays = {"cell_ids": np.asarray(adata.obs_names, dtype=str), "gene_ids": np.asarray(adata.var_names, dtype=str),
+              "totals": totals}
+    hvg = spec.get("hvg") or {}
+    info = {"state": "completed", "scanpy": importlib.metadata.version("scanpy"), "non_integer_fraction": non_integer,
+            "zero_libraries": int((totals == 0).sum()), "median_total": float(np.median(totals)),
+            "n_cells": int(adata.n_obs), "n_genes": int(adata.n_vars)}
+    mask = None
+    if hvg.get("mode") == "reuse":
+        mask = adata.var["highly_variable"].to_numpy().astype(bool)
+        info["hvg_flavor"] = "reused"
+    elif hvg.get("mode") == "compute":
+        flavor, n_top = hvg["flavor"], int(hvg.get("n_top_genes", 2000))
+        kwargs = {"n_top_genes": n_top, "flavor": flavor}
+        if batch:
+            kwargs["batch_key"] = batch
+        # seurat_v3 reads the counts (as Seurat v3 does), the others the log-normalised values
+        source = ad.AnnData(X=counts.copy(), obs=obs, var=adata.var[[]]) if flavor == "seurat_v3" else work
+        sc.pp.highly_variable_genes(source, **kwargs)
+        table = source.var
+        mask = table["highly_variable"].to_numpy().astype(bool)
+        for column in ("means", "dispersions_norm", "variances_norm", "highly_variable_rank",
+                       "highly_variable_nbatches"):
+            if column in table:
+                arrays[f"hvg__{column}"] = table[column].to_numpy(dtype=np.float64)
+        info["hvg_flavor"] = flavor
+    if mask is not None:
+        arrays["hvg"] = mask
+        info["n_hvg"] = int(mask.sum())
+    scale = spec.get("scale") or {}
+    if scale.get("do") and mask is not None and mask.any():
+        part = work.X[:, np.flatnonzero(mask)]
+        n = part.shape[0]
+        mean = np.asarray(part.mean(axis=0), dtype=np.float64).ravel()
+        square = np.asarray(part.multiply(part).mean(axis=0), dtype=np.float64).ravel()
+        variance = np.maximum(square - mean ** 2, 0) * (n / max(n - 1, 1))     # scanpy: unbiased (ddof=1)
+        std = np.sqrt(variance)
+        std[std == 0] = 1.0
+        arrays["scale_mean"], arrays["scale_std"] = mean, std
+    np.savez_compressed(run_dir / "preprocess.npz", **arrays)
+    write_json(run_dir / "result.json", info)
+
+
 def compute(run_dir):
     """Inside the job: both baseline2 classifiers on the uploaded file, one TSV of per-cell predictions."""
     record = read_json(run_dir / "plan.json")
@@ -948,6 +1067,8 @@ def compute(run_dir):
         return compute_embedding(run_dir, record)
     if record.get("analysis") == "differential":
         return compute_differential(run_dir, record)
+    if record.get("analysis") == "preprocess":
+        return compute_preprocess(run_dir, record)
     from zmap.predict.baseline2 import predict_baseline2
 
     layer = record.get("count_layer") or None
@@ -1043,7 +1164,9 @@ def main():
     parser.add_argument("--tools-python", default="")
     parser.add_argument("--partition", default="")
     parser.add_argument("--projection", action="store_true")
-    parser.add_argument("--analysis", default="annotate", choices=("annotate", "doublets", "embedding", "batch", "differential"))
+    parser.add_argument("--analysis", default="annotate",
+                        choices=("annotate", "doublets", "embedding", "batch", "differential", "preprocess"))
+    parser.add_argument("--preprocess", default="")
     parser.add_argument("--differential", default="")
     parser.add_argument("--batch", default="")
     parser.add_argument("--embedding", default="")

@@ -305,7 +305,7 @@ def term_names(topic):
 TOPIC_CARD = {"batch_plan": "batch_effect", "batch_result": "batch_effect", "distribution": "distribution",
               "doublets": "doublets", "annotation": "annotate_zmap", "embedding": "plot_embedding",
               "harmony": "batch_correction", "differential": "differential_expression",
-              "abundance": "differential_abundance"}
+              "abundance": "differential_abundance", "preprocess": "preprocess"}
 
 
 def answer_about(topic, about, term="", question=""):
@@ -383,12 +383,18 @@ def differential(plan, data, name, turn):
 
     method = plan["method"]
     reference, test = plan["groups"]
+    reference = reference if reference is not None else T("其余细胞")
     params = ((T("方法"), LABELS.get(method, method), ""), (T("条件列"), f"obs.{plan['condition_key']}", ""),
-              (T("比较"), T("{0} 相对 {1}（参照）", test, reference), ""),
-              (T("样本列"), f"obs.{plan['sample_key']}", T("每个样本是一个生物学重复")))
+              (T("比较"), T("{0} 相对 {1}（参照）", test, reference), ""))
+    if plan.get("sample_key") and method != "wilcoxon":
+        params += ((T("样本列"), f"obs.{plan['sample_key']}", T("每个样本是一个生物学重复")),)
+    if plan.get("kind") == "de":
+        params += (("FDR", f"{plan.get('fdr', 0.05):g}", ""), ("|log2FC|", f"{plan.get('log2fc', 0.5):g}", ""))
     if plan.get("celltype_key"):
         params += ((T("细胞类型列"), f"obs.{plan['celltype_key']}", ""),)
     used = {"pydeseq2": ("min_cells",), "edger": ("min_cells",), "milo": ("k", "prop"), "sccoda": ("num_samples", "fdr")}
+    if plan.get("kind") == "de":
+        used = {"pydeseq2": ("min_cells", "top_n"), "edger": ("min_cells", "top_n"), "wilcoxon": ("top_n",)}
     params += tuple((key, f"{plan[key]:g}" if isinstance(plan[key], float) else str(plan[key]), "")
                     for key in used.get(method, ()) if key in plan)
     terms = (
@@ -411,6 +417,11 @@ def differential(plan, data, name, turn):
         steps = (T("在火山图里切换细胞类型，看上调和下调的基因。"),
                  T("把感兴趣的基因画到 UMAP 上，确认表达确实集中在这种类型。"),
                  T("换另一种方法（PyDESeq2 和 edgeR）再做一次，两者都显著的基因更可靠。"))
+    elif method == "wilcoxon":
+        reading = (T("每个细胞当作一个样本：细胞多时很小的差别也会显著，看 log2FC 和表达比例比只看 FDR 更可靠。"),
+                   T("比较处理条件时，同一样本的细胞彼此相关，p 值偏小；有生物学重复时用 pseudobulk 确认。"))
+        steps = (T("在图上方切换火山图、热图和点图，看差异基因是否在大多数细胞里都变化。"),
+                 T("把感兴趣的基因画到 UMAP 上看它在哪里表达。"))
     else:
         reading = (T("比例变化是相对的：一种类型变多，其他类型的比例就会被动变小。"),
                    T("样本数少时检验力有限；没有显著结果不等于没有变化。"))
@@ -418,3 +429,33 @@ def differential(plan, data, name, turn):
                  T("对比例变化的类型做 pseudobulk 差异表达，看它们的状态是否也变了。"))
     return Topic("differential" if method in ("pydeseq2", "edger", "wilcoxon") else "abundance", T("{0}：{1} 相对 {2}（{3}）", LABELS.get(method, method), test, reference, name),
                  params, terms, reading, steps, turn)
+
+
+def preprocess(plan, data, summary, name, turn):
+    """A finished preprocessing run: its settings, its words, what to do next."""
+    from zmap_preprocess import SCALED_KEY, job_spec
+
+    spec = job_spec(plan)
+    params = ((T("原始计数"), summary["counts"], ""), ("target_sum", f"{spec['target_sum']:,.0f}", ""),
+              ("log1p", T("是") if spec["log1p"] else T("否"), T("自然对数")))
+    if summary.get("n_hvg") is not None:
+        params += ((T("高变基因"), f"{summary['n_hvg']:,}",
+                    T("沿用文件里的") if spec["hvg"]["mode"] == "reuse" else f"flavor {spec['hvg']['flavor']}"),)
+    if summary.get("scaled"):
+        params += (("max_value", f"{spec['scale']['max_value']:g}", ""), ("zero_center", str(spec["scale"]["zero_center"]), ""))
+    terms = (
+        (r"target_?sum|每百万|每万|cpm|normaliz|标准化|归一化",
+         T("normalize：每个细胞的计数除以它的总计数再乘 target_sum，消除测序深度的差别。ZMAP（zmap-tools）用 1e6（类似 CPM），scanpy 教程常用 1e4；"
+           "只影响 log 之后数值的大小，对细胞之间的相对关系影响很小。")),
+        (r"log\s*1p|对数", T("log1p：log(1+x)，自然对数。让高表达基因不至于主导距离和方差，0 仍是 0。")),
+        (r"hvg|高变基因|highly\s+variable|flavor|seurat|cell_ranger|dispersion|离散",
+         T("高变基因：在细胞之间变化最大的基因（按平均表达分箱后的标准化离散度或方差排序），PCA、聚类和去批次通常只用它们。"
+           "seurat / cell_ranger 在 log 值上算，seurat_v3 在原始计数上算；按批次选可以避免只挑出批次差异的基因。")),
+        (r"scale|缩放|z-?score|max_?value|截断|zero_?center",
+         T("scale：每个基因减去均值、除以标准差，让每个基因在 PCA 里权重相同；截断在 ±max_value 防止少数极端值主导。"
+           "这里只对高变基因做，存在 obsm['{0}']，因为全部基因 scale 后是很大的稠密矩阵。", SCALED_KEY)),
+    )
+    reading = (T("X 现在是 log 后的表达值，可以直接用来画基因、找 marker；原始计数还在，pseudobulk 差异表达仍从计数开始。"),)
+    steps = (T("在新文件上「重新算 PCA 和 UMAP」，或「去除批次效应」。"),
+             T("确认没问题后说「保存」，之后的分析都可以用这份文件。"))
+    return Topic("preprocess", T("预处理（{0}）", name), params, terms, reading, steps, turn)

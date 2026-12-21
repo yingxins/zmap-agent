@@ -484,6 +484,132 @@ const ZmapPlots = (() => {
       size, config);
   }
 
+  /* MA plot: mean expression against log2 fold change, significant genes coloured. */
+  function maPlot(Plotly, host, caption, chart) {
+    const x = decodeArray(chart.x, Float32Array), y = decodeArray(chart.y, Float32Array);
+    const fdr = decodeArray(chart.fdr, Float32Array);
+    const groups = {up: [], down: [], none: []};
+    for (let i = 0; i < x.length; i++) {
+      const significant = fdr[i] < chart.fdr_cutoff && Math.abs(y[i]) >= chart.log2fc_cutoff;
+      groups[significant ? (y[i] > 0 ? 'up' : 'down') : 'none'].push(i);
+    }
+    const hover = '%{text}<br>log2FC %{y:.2f}<br>%{x:.3g}<extra></extra>';
+    const trace = (indices, name, color, size) => ({type: 'scattergl', mode: 'markers', name, hovertemplate: hover,
+      x: indices.map(i => x[i]), y: indices.map(i => y[i]), text: indices.map(i => chart.genes[i]),
+      marker: {color, size, opacity: indices.length > 5000 ? 0.55 : 0.8}});
+    const label = indices => [...indices].sort((i, j) => Math.abs(y[j]) - Math.abs(y[i])).slice(0, 6);
+    const size = layout(440);
+    size.xaxis = {...size.xaxis, title: {text: chart.x_label}};
+    size.yaxis = {...size.yaxis, title: {text: t('log2 倍数变化（{0} / {1}）', chart.a, chart.b)}, zeroline: true};
+    size.legend = {orientation: 'h', y: 1.08, x: 0};
+    size.annotations = [...label(groups.up), ...label(groups.down)].map(i => ({x: x[i], y: y[i], text: chart.genes[i],
+      showarrow: true, arrowhead: 0, arrowwidth: 0.8, arrowcolor: muted, ax: 20, ay: y[i] > 0 ? -16 : 16,
+      font: {size: 11, color: ink}, bgcolor: 'rgba(255,255,255,.8)'}));
+    size.shapes = [-1, 1].map(sign => ({type: 'line', xref: 'paper', x0: 0, x1: 1, y0: sign * chart.log2fc_cutoff,
+      y1: sign * chart.log2fc_cutoff, line: {color: muted, width: 1, dash: 'dot'}}));
+    caption.textContent = t('虚线为 |log2FC| {0}；彩色点为 FDR < {1} 的基因，标出变化最大的几个。', chart.log2fc_cutoff, chart.fdr_cutoff);
+    return Plotly.react(host, [trace(groups.none, t('不显著'), '#b9c6cb', 4),
+      trace(groups.down, t('{0} 中较低（{1}）', chart.a, groups.down.length.toLocaleString()), '#2f6fb3', 6),
+      trace(groups.up, t('{0} 中较高（{1}）', chart.a, groups.up.length.toLocaleString()), '#c2410c', 6)], size, config);
+  }
+
+  /* Top genes × cells (or samples), z-scored per gene; a colour strip on top shows each column's group. */
+  function expressionHeatmap(Plotly, host, caption, chart) {
+    const z = decodeArray(chart.z, Float32Array);
+    const nGenes = chart.genes.length, nCols = chart.column_groups.length;
+    const rows = chart.genes.map((_, g) => Array.from(z.subarray(g * nCols, (g + 1) * nCols)));
+    const groupNames = [...new Set(chart.column_groups)];
+    const palette = ['#c2410c', '#2f6fb3', '#176453', '#8b5cf6', '#b45309', '#0e7490'];
+    const x = chart.columns.length ? chart.columns : chart.column_groups.map((_, i) => i);
+    const size = layout(Math.max(360, 120 + 18 * nGenes));
+    size.margin = {l: 10, r: 20, t: 30, b: chart.columns.length ? 90 : 30};
+    size.grid = {rows: 2, columns: 1, roworder: 'top to bottom'};
+    size.yaxis = {domain: [0, 0.94], autorange: 'reversed', automargin: true, tickfont: {size: 11}, dtick: 1};
+    size.yaxis2 = {domain: [0.955, 1], showticklabels: false};
+    size.xaxis = {anchor: 'y', showticklabels: chart.columns.length > 0, tickangle: -45, automargin: true};
+    size.xaxis2 = {anchor: 'y2', matches: 'x', showticklabels: false};
+    const stops = groupNames.length > 1 ? groupNames.map((_, i) => [i / (groupNames.length - 1), palette[i % palette.length]])
+      : [[0, palette[0]], [1, palette[0]]];
+    const strip = {type: 'heatmap', xaxis: 'x2', yaxis: 'y2', x, y: [''], showscale: false, hoverinfo: 'text',
+      z: [chart.column_groups.map(g => groupNames.indexOf(g))], text: [chart.column_groups], colorscale: stops,
+      zmin: 0, zmax: Math.max(groupNames.length - 1, 1)};
+    const main = {type: 'heatmap', x, y: chart.genes, z: rows, zmin: -3, zmax: 3, colorscale: 'RdBu', reversescale: true,
+      colorbar: {thickness: 10, len: 0.6, title: {text: 'z'}},
+      hovertemplate: '%{y}<br>%{x}<br>z %{z:.2f}<extra></extra>'};
+    // legend entries for the colour strip
+    const keys = groupNames.map((g, i) => ({type: 'scatter', mode: 'markers', x: [null], y: [null], name: g,
+      marker: {color: palette[i % palette.length], size: 10, symbol: 'square'}, hoverinfo: 'skip'}));
+    size.legend = {orientation: 'h', y: 1.1, x: 0};
+    caption.textContent = chart.value_label;
+    return Plotly.react(host, [main, strip, ...keys], size, config);
+  }
+
+  /* Dot plot: share of cells expressing each gene (size) and mean expression (colour), per group. */
+  function dotplot(Plotly, host, caption, chart) {
+    const traces = [];
+    const means = chart.mean.flat();
+    const top = Math.max(...means, 1e-9);
+    chart.groups.forEach((group, k) => {
+      traces.push({type: 'scatter', mode: 'markers', x: chart.genes, y: chart.genes.map(() => group), showlegend: false,
+        text: chart.genes.map((gene, i) => t('{0} · {1}<br>表达比例 {2}<br>平均 {3}', gene, group,
+          `${Math.round(chart.pct[k][i] * 100)}%`, chart.mean[k][i].toFixed(2))),
+        hovertemplate: '%{text}<extra></extra>',
+        marker: {size: chart.pct[k].map(v => 4 + 26 * v), color: chart.mean[k], cmin: 0, cmax: top,
+          colorscale: [[0, '#f1f5f6'], [0.5, '#6baed6'], [1, '#08306b']], line: {color: '#9aa9ae', width: 0.5},
+          showscale: k === 0, colorbar: {thickness: 10, len: 1, lenmode: 'fraction', title: {text: t('平均')}, tickformat: '.1f', nticks: 4}}});
+    });
+    const size = layout(Math.max(260, 110 + 60 * chart.groups.length));
+    size.xaxis = {...size.xaxis, tickangle: -45, automargin: true};
+    size.yaxis = {...size.yaxis, automargin: true, type: 'category'};
+    caption.textContent = t('点的大小是表达该基因的细胞比例，颜色是平均表达（{0}）。', chart.value_label);
+    return Plotly.react(host, traces, size, config);
+  }
+
+  /* Violins of the most significant genes, one panel per gene, the two groups side by side. */
+  function violins(Plotly, host, caption, chart) {
+    const colors = ['#c2410c', '#2f6fb3'];
+    const traces = [];
+    const n = chart.genes.length, columns = Math.min(3, n), rowsCount = Math.ceil(n / columns);
+    chart.genes.forEach((gene, j) => {
+      const axis = j === 0 ? '' : String(j + 1);
+      chart.groups.forEach((group, k) => {
+        traces.push({type: 'violin', x: Array(decodeArray(chart.values[j][k], Float32Array).length).fill(group),
+          y: Array.from(decodeArray(chart.values[j][k], Float32Array)), name: group, legendgroup: group,
+          showlegend: j === 0, line: {color: colors[k % 2], width: 1}, fillcolor: colors[k % 2], opacity: 0.55,
+          points: false, box: {visible: true, width: 0.15}, meanline: {visible: false}, spanmode: 'hard',
+          xaxis: 'x' + axis, yaxis: 'y' + axis, hoverinfo: 'y'});
+      });
+    });
+    const size = layout(Math.max(300, 230 * rowsCount));
+    size.grid = {rows: rowsCount, columns, pattern: 'independent', xgap: 0.08, ygap: 0.25};
+    size.annotations = chart.genes.map((gene, j) => ({text: `<b>${gene}</b>`, showarrow: false, font: {size: 12, color: ink},
+      xref: (j === 0 ? 'x' : 'x' + (j + 1)) + ' domain', yref: (j === 0 ? 'y' : 'y' + (j + 1)) + ' domain', x: 0.5, y: 1.12}));
+    size.legend = {orientation: 'h', y: 1.06 + 0.02 * rowsCount, x: 0};
+    caption.textContent = t('纵轴是表达值（{0}）；{1}。', chart.value_label, chart.scope);
+    return Plotly.react(host, traces, size, config);
+  }
+
+  /* Highly variable genes: mean expression against normalised dispersion (or variance), the selected genes in orange. */
+  function hvg(Plotly, host, caption, chart) {
+    const x = decodeArray(chart.x, Float32Array), y = decodeArray(chart.y, Float32Array);
+    const chosen = decodeArray(chart.hvg, Float32Array);
+    const pick = keep => Array.from(x.keys()).filter(i => (chosen[i] > 0) === keep);
+    const trace = (indices, name, color, size) => ({type: 'scattergl', mode: 'markers', name,
+      x: indices.map(i => x[i]), y: indices.map(i => y[i]), hoverinfo: 'skip',
+      marker: {color, size, opacity: indices.length > 5000 ? 0.5 : 0.75}});
+    const size = layout(440);
+    size.xaxis = {...size.xaxis, title: {text: chart.x_label}};
+    size.yaxis = {...size.yaxis, title: {text: chart.y_label}};
+    size.legend = {orientation: 'h', y: 1.08, x: 0};
+    size.annotations = (chart.labels || []).map(item => ({x: item.x, y: item.y, text: item.gene, showarrow: true,
+      arrowhead: 0, arrowwidth: 0.8, arrowcolor: muted, ax: 22, ay: -14, font: {size: 11, color: ink},
+      bgcolor: 'rgba(255,255,255,.8)'}));
+    caption.textContent = t('标出离散度最高的几个高变基因。');
+    const others = pick(false), selected = pick(true);
+    return Plotly.react(host, [trace(others, t('其他基因（{0}）', others.length.toLocaleString()), '#b9c6cb', 4),
+      trace(selected, t('高变基因（{0}）', selected.length.toLocaleString()), '#c2410c', 5)], size, config);
+  }
+
   /* Differential abundance. bars: one bar per cell type (log2 change of its share; dark = FDR < 0.05 or credible).
      nhoods: Milo neighbourhoods as points, one row per cell type, x = log2FC, dark = spatial FDR < 0.1. */
   function abundance(Plotly, host, caption, chart) {
@@ -1071,6 +1197,11 @@ const ZmapPlots = (() => {
       else if (chart.kind === 'distribution') await distribution(Plotly, host, controls, caption, chart, {applyFilter});
       else if (chart.kind === 'volcano') await volcano(Plotly, host, caption, chart);
       else if (chart.kind === 'abundance') await abundance(Plotly, host, caption, chart);
+      else if (chart.kind === 'hvg') await hvg(Plotly, host, caption, chart);
+      else if (chart.kind === 'ma') await maPlot(Plotly, host, caption, chart);
+      else if (chart.kind === 'expression_heatmap') await expressionHeatmap(Plotly, host, caption, chart);
+      else if (chart.kind === 'dotplot') await dotplot(Plotly, host, caption, chart);
+      else if (chart.kind === 'violins') await violins(Plotly, host, caption, chart);
       else if (chart.kind === 'comparison') await comparison(Plotly, host, caption, chart);
       else if (chart.kind === 'projection') await projection(Plotly, host, controls, caption, chart);
       else if (chart.kind === 'score_compare') await scoreCompare(Plotly, host, caption, chart);

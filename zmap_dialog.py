@@ -272,6 +272,7 @@ class Dialog:
         self.pending_harmony = None      # (upload, plan) waiting for 「确认」 before Harmony (zmap_harmony)
         self.pending_save = None         # {upload_id, name, original}: a computed file waiting for 「保存/不保存」
         self.pending_differential = None  # (context, plan) waiting for 「确认」 before DE / DA (zmap_differential)
+        self.pending_preprocess = None   # (context, plan) waiting for 「确认」 before preprocessing (zmap_preprocess)
         self.plot_preference = {}        # upload id → "existing" once the user chose to plot what the file has
         self.recent_plot_choice = None   # the 「画现有的」 choice just made, so a following 「2」 can switch to recomputing
         self.pending_intent = None       # (card keys, question) waiting for 「你是想……吗」
@@ -494,7 +495,7 @@ class Dialog:
         self.plan = None
         self.run_id = run_id
         try:
-            if run_id.startswith(("annot-", "dbl-", "emb-", "bat-", "dif-")):
+            if run_id.startswith(("annot-", "dbl-", "emb-", "bat-", "dif-", "pre-")):
                 return self.annotation_submit(run_id, args)
             if run_id.startswith("atlas-"):
                 return self.atlas_reply(call_atlas(args[:2] + ["--submit"]))
@@ -507,7 +508,7 @@ class Dialog:
     def lookup(self, kind, view=None):
         if not self.run_id:
             raise InputNeeded(T("请先输入任务编号。"))
-        if self.run_id.startswith(("annot-", "dbl-", "emb-", "bat-", "dif-")):
+        if self.run_id.startswith(("annot-", "dbl-", "emb-", "bat-", "dif-", "pre-")):
             if self.plan and self.plan[2] == self.run_id:
                 return {"message": T("点击「运行此计划」后才会把文件传到 C4 并提交作业。"),
                         "run_id": self.run_id, "submit_token": self.plan[0]}
@@ -672,6 +673,79 @@ class Dialog:
                 "message": plan_text(spec, file["name"], info["uploaded"], path.stat().st_size / 1024 ** 2, groups),
                 "data": data, "run_id": self.run_id, "submit_token": token}
 
+    def preprocess_job(self, context, plan):
+        """Normalize / log1p / HVG / scale statistics on C4 (scanpy, ZMAP-cpu); the new file is written here."""
+        from zmap_annotate import plan_arguments
+        from zmap_preprocess import NotPreprocess, count_layer_argument, job_spec
+
+        try:
+            path, file = current_upload(UPLOADS, "", context if isinstance(context, dict) else {})
+            layer = count_layer_argument(plan)
+        except (MetadataInput, NotPreprocess) as exc:
+            raise InputNeeded(str(exc)) from exc
+        base = plan_arguments(path, file, layer, CONFIG["zmap_tools_python"], CONFIG.get("annotate_partition") or "")
+        args = base + ["--analysis", "preprocess", "--preprocess", json.dumps(job_spec(plan), sort_keys=True)]
+        data = call_annotate(["--plan"] + args, timeout=200)
+        self.plan, self.plots, self.atlas_request = None, {}, None
+        self.run_id = data.get("run_id")
+        if data.get("state") == "blocked" or not self.run_id or not re.fullmatch(r"pre-[0-9a-f]{24}", self.run_id):
+            return {"message": data.get("message") or T("C4 没有返回可提交的计划。"), "data": data, "run_id": self.run_id}
+        info = self.annotations.setdefault(self.run_id, {"path": path, "file": file, "args": args,
+                                                         "n_cells": plan["state"]["n_cells"],
+                                                         "uploaded": bool(data.get("uploaded")),
+                                                         "layer": plan["counts_source"], "preprocess": plan})
+        if data.get("state") != "planned":
+            return self.annotation_reply(data)
+        token = secrets.token_urlsafe(18)
+        self.plan = (token, info, self.run_id)
+        step = T("先把文件（{0:,.1f} MB）传到 C4，再", path.stat().st_size / 1024 ** 2) if not info["uploaded"] else ""
+        return {"message": T("已准备好预处理 {0}（{1:,} 个细胞，原始计数 {2}）。点击「运行此计划」后会{3}在 C4 上提交作业，之后点「取结果」。",
+                              file["name"], plan["state"]["n_cells"], plan["counts_source"], step),
+                "data": data, "run_id": self.run_id, "submit_token": token}
+
+    def preprocess_reply(self, data, run_id):
+        """A finished preprocessing job: the new file (waiting for 「保存」), what is in it, the HVG plot."""
+        import base64
+        import io as _io
+
+        import numpy as np
+        from zmap_preprocess import NotPreprocess, hvg_chart, reply_lines, write_preprocessed
+
+        info = self.annotations.get(run_id) or {}
+        plan = info.get("preprocess")
+        if not plan or not info.get("path"):
+            raise InputNeeded(T("本机找不到这次预处理对应的上传文件或计划，请重新发起。"))
+        done = info.get("result")
+        if done is None:
+            try:
+                with np.load(_io.BytesIO(base64.b64decode(data["preprocess_npz_b64"])), allow_pickle=False) as npz:
+                    arrays = {key: npz[key] for key in npz.files}
+                upload_id, name, summary = write_preprocessed(UPLOADS, info["path"], arrays, data, plan, pending=True)
+            except (NotPreprocess, OSError, ValueError, KeyError) as exc:
+                raise InputNeeded(T("保存预处理结果失败：{0}。原文件没有改动。", exc)) from exc
+            done = info["result"] = {"upload_id": upload_id, "name": name, "summary": summary,
+                                     "chart": hvg_chart(name, arrays, [str(g) for g in arrays["gene_ids"]])
+                                     if "hvg__means" in arrays else None}
+        lines = reply_lines(done["name"], plan, data, done["summary"])
+        from zmap_topics import preprocess as preprocess_topic, summary_block
+
+        topic = preprocess_topic(plan, data, done["summary"], done["name"], self.turn_no)
+        lines += summary_block(topic, readings=1, steps=2)
+        from zmap_uploads import is_pending
+
+        if is_pending(UPLOADS, done["upload_id"]):
+            self.pending_save = {"upload_id": done["upload_id"], "name": done["name"],
+                                 "original": {"upload_id": info["path"].parent.name, "name": info["path"].name}}
+            lines += [T("要保存这个结果吗？"), T("· 保存：存为 {0}，之后在「已上传的数据」里能找到", done["name"]),
+                      T("· 不保存：丢掉，回到原来的 {0}", info["path"].name)]
+        lines.append(T("来源 C4 · scanpy {0} · 作业 {1}", data.get("scanpy", "?"), run_id))
+        reply = {"message": "\n".join(lines), "run_id": run_id, "routing": {"method": "c4", "workflow": "preprocess"},
+                 "dataset_context": {"upload_id": done["upload_id"], "name": done["name"], "table": "var"},
+                 "_topic": topic}
+        if done.get("chart"):
+            reply["chart"] = done["chart"]
+        return reply
+
     def differential_job(self, context, plan):
         """Pseudobulk DE (PyDESeq2, edgeR) or DA (Milo, scCODA) on C4 for the selected upload."""
         from zmap_annotate import plan_arguments
@@ -681,7 +755,12 @@ class Dialog:
             path, file = current_upload(UPLOADS, "", context if isinstance(context, dict) else {})
         except MetadataInput as exc:
             raise InputNeeded(str(exc)) from exc
-        spec = job_spec(plan)
+        if plan.get("kind") == "de":
+            from zmap_de import job_spec as de_job_spec
+
+            spec = de_job_spec(plan)
+        else:
+            spec = job_spec(plan)
         python = CONFIG.get("diff_python") or CONFIG["integrate_python"]
         base = plan_arguments(path, file, plan.get("count_layer") or "", python, CONFIG.get("annotate_partition") or "")
         args = base + ["--analysis", "differential", "--differential", json.dumps(spec, sort_keys=True)]
@@ -724,11 +803,18 @@ class Dialog:
             target = target.with_name(re.sub(r"[^\w.\-]+", "_", target.name))
             target.write_text(text, encoding="utf-8")
             reply["message"] += "\n" + T("完整结果表：{0}", target.relative_to(HERE))
-            summaries = sorted(data.get("summaries") or [], key=lambda s: -(s["up"] + s["down"]))
-            options = [{"label": s["cell_type"], "chart": de_volcano(file["name"], plan, rows, s["cell_type"])}
-                       for s in summaries[:8]]
-            if options:
-                reply["chart"], reply["plot_options"] = options[0]["chart"], options
+            if plan.get("kind") == "de":
+                from zmap_de import pseudobulk_charts
+
+                options = pseudobulk_charts(file["name"], plan, rows, data.get("summaries") or [])
+            else:
+                summaries = sorted(data.get("summaries") or [], key=lambda s: -(s["up"] + s["down"]))
+                options = [{"label": s["cell_type"], "chart": de_volcano(file["name"], plan, rows, s["cell_type"])}
+                           for s in summaries[:8]]
+            if len(options) == 1:
+                reply["chart"] = options[0]["chart"]
+            elif options:
+                reply["plot_options"], reply["plot_start"] = options, 0
         elif chart:
             reply["chart"] = chart
         from zmap_topics import differential as differential_topic
@@ -973,6 +1059,15 @@ class Dialog:
             return {**reply, "_topic": topic}
         if run_id.startswith("bat-") and state == "blocked":
             return {"message": T("批次效应评估没有完成：{0}", data.get("message", "")), "data": data, "run_id": run_id}
+        if run_id.startswith("pre-") and state == "completed":
+            if "preprocess_npz_b64" not in data:
+                data = call_annotate(["--fetch", run_id], timeout=600)
+            return self.preprocess_reply(data, run_id)
+        if run_id.startswith("pre-") and state == "blocked":
+            text = T("预处理没有完成：{0}", data.get("message", ""))
+            if data.get("where"):
+                text += "\n" + T("出错位置：{0}", data["where"])
+            return {"message": text, "data": data, "run_id": run_id}
         if run_id.startswith("dif-") and state == "completed":
             method = ((self.annotations.get(run_id) or {}).get("differential") or {}).get("method")
             if method in ("pydeseq2", "edger") and "differential_csv_gzip_b64" not in data:
@@ -1012,6 +1107,7 @@ class Dialog:
                 T("双细胞计算{0}（{1}）。过几分钟点「取结果」查看。", label, run_id) if run_id.startswith("dbl-") else \
                 T("PCA/UMAP 计算{0}（{1}）。过几分钟点「取结果」查看。", label, run_id) if run_id.startswith("emb-") else \
                 T("差异分析{0}（{1}）。过几分钟点「取结果」查看。", label, run_id) if run_id.startswith("dif-") else \
+                T("预处理{0}（{1}）。过几分钟点「取结果」查看。", label, run_id) if run_id.startswith("pre-") else \
                 T("ZMAP 注释作业{0}（{1}）。过几分钟点「取结果」查看。", label, run_id)
             return {"message": text,
                     "data": {k: v for k, v in data.items() if k != "predictions_gzip_b64"}, "run_id": run_id}
@@ -2069,87 +2165,174 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return ask(context, plan)
 
-    def try_differential(self, tab_id, text, context):
-        """「用 DESeq2 做 RA 和 WT 的差异表达」「细胞比例有没有变化」: confirm the plan, then propeller here or a C4 job."""
+    def try_preprocess(self, tab_id, text, context):
+        """「预处理」「normalize 一下」: confirm the raw counts and the normalize / log1p / HVG / scale settings first."""
         import h5py
-        from zmap_differential import (NotDifferential, plan_for, propeller_reply, question, recount, run_propeller,
-                                       update, wants_da, wants_de)
+        from zmap_harmony import CANCEL, CONFIRM
+        from zmap_preprocess import NotPreprocess, asks_state, plan_for, question, state_answer, update, wants_preprocess
+
+        dialog = self.server.dialog_for(tab_id)
+
+        def ask(context_now, plan, message=None):
+            dialog.pending_preprocess = (context_now, plan)
+            self.send_json(200, {"message": message or question(plan), "local_metadata": True,
+                                 "routing": {"method": "preprocess_question"}})
+            return True
+
+        asking, dialog.pending_preprocess = getattr(dialog, "pending_preprocess", None), None
+        if asking is not None:
+            context_then, plan = asking
+            lower = normalized(text)
+            try:                                    # 「no scaling」 is a change, not a 「no」
+                if update(plan, text):
+                    return ask(context_then, plan)
+            except NotPreprocess as exc:
+                return ask(context_then, plan, str(exc) + "\n\n" + question(plan))
+            if CANCEL.search(lower):
+                self.send_json(200, {"message": T("好的，没有预处理。"), "local_metadata": True,
+                                     "routing": {"method": "preprocess_question"}})
+                return True
+            if CONFIRM.search(lower):
+                self.handle_annotate(tab_id, context_then, preprocess_plan=plan)
+                return True
+        if not (wants_preprocess(text) or asks_state(text)):
+            return False
+        if not (isinstance(context, dict) and context.get("upload_id")):
+            self.send_json(200, {"message": T("请先在「已上传的数据」里选中一份 h5ad 文件，再说「预处理」。"),
+                                 "local_metadata": True, "routing": {"method": "preprocess_question"}})
+            return True
+        try:
+            path, file = current_upload(UPLOADS, "", context)
+            with h5py.File(path, "r") as dataset:
+                if asks_state(text):
+                    from zmap_preprocess import inspect
+
+                    self.send_json(200, {"message": state_answer(file["name"], inspect(dataset)), "local_metadata": True,
+                                         "routing": {"method": "preprocess_state"}})
+                    return True
+                plan = plan_for(dataset, text)
+        except (MetadataInput, NotPreprocess, OSError) as exc:
+            self.send_json(200, {"message": str(exc), "local_metadata": True, "routing": {"method": "preprocess_question"}})
+            return True
+        return ask(context, plan)
+
+    def try_differential(self, tab_id, text, context):
+        """Differential expression (「RA 和 WT 的差异表达」) and abundance (「细胞比例有没有变化」): the comparison, the
+        method, its parameters and (for expression) the plots are confirmed first; then Wilcoxon or propeller here,
+        pseudobulk / Milo / scCODA on C4."""
+        import h5py
+        import zmap_de
+        import zmap_differential as zda
+        from zmap_differential import NotDifferential
         from zmap_harmony import CANCEL, CONFIRM
 
         dialog = self.server.dialog_for(tab_id)
 
         def ask(context_now, plan, message=None):
             dialog.pending_differential = (context_now, plan)
-            self.send_json(200, {"message": message or question(plan), "local_metadata": True,
-                                 "routing": {"method": "differential_question"}})
+            module = zmap_de if plan["kind"] == "de" else zda
+            text_now = module.question(plan) if message is None else message + "\n\n" + module.question(plan)
+            self.send_json(200, {"message": text_now, "local_metadata": True, "routing": {"method": "differential_question"}})
             return True
 
         asking, dialog.pending_differential = getattr(dialog, "pending_differential", None), None
         if asking is not None:
             context_then, plan = asking
+            module = zmap_de if plan["kind"] == "de" else zda
             lower = normalized(text)
-            if CANCEL.search(lower):
-                self.send_json(200, {"message": T("好的，没有做差异分析。"), "local_metadata": True,
-                                     "routing": {"method": "differential_question"}})
-                return True
-            if CONFIRM.search(lower):
-                if plan["method"] == "propeller":
-                    try:
-                        path, file = current_upload(UPLOADS, "", context_then)
-                        with h5py.File(path, "r") as dataset:
-                            rows, info = run_propeller(dataset, plan)
-                    except (MetadataInput, OSError, KeyError, ValueError) as exc:
-                        return ask(context_then, plan, str(exc))
-                    message, chart = propeller_reply(file["name"], plan, rows, info)
-                    from zmap_topics import differential as differential_topic
-
-                    topic = differential_topic(plan, {"method": "propeller", "rows": rows, "info": info}, file["name"],
-                                               dialog.turn_no)
-                    self.send_json(200, {"message": message, "chart": chart, "local_metadata": True, "_topic": topic,
-                                         "routing": {"method": "differential", "op": "propeller"}})
-                    return True
-                if plan["method"] == "wilcoxon":   # the quick cell-level test (zmap_analysis)
-                    reference, test = plan["groups"]
-                    reply = self.try_upload_analysis(T("{0} 和 {1} 的差异表达基因", test, reference), context_then, {})
-                    if reply is None:
-                        return ask(context_then, plan, T("本机的 Wilcoxon 检验没能读懂这两组，请直接说「{0} 和 {1} 的差异表达基因」。",
-                                                         test, reference))
-                    self.send_json(200, reply)
-                    return True
-                self.handle_annotate(tab_id, context_then, differential_plan=plan)
-                return True
-            try:
-                changed = update(plan, text)
-                if changed:
+            try:                                    # 「不要热图」「no MA plot」 are changes, not a 「no」
+                if module.update(plan, text):
                     path = current_upload(UPLOADS, "", context_then)[0]
                     with h5py.File(path, "r") as dataset:
-                        recount(plan, dataset)
+                        module.recount(plan, dataset)
                     return ask(context_then, plan)
             except NotDifferential as exc:
                 return ask(context_then, plan, str(exc))
             except (MetadataInput, OSError) as exc:
                 return ask(context_then, plan, str(exc))
+            if CANCEL.search(lower):
+                self.send_json(200, {"message": T("好的，没有做差异分析。"), "local_metadata": True,
+                                     "routing": {"method": "differential_question"}})
+                return True
+            if CONFIRM.search(lower):
+                return self.run_differential(tab_id, context_then, plan)
         from zmap_differential import explains, methods_comparison
 
         if explains(text):                          # 「Milo 和 scCODA 有什么区别」 is a question, not a run
             self.send_json(200, {"message": methods_comparison(text), "local_metadata": True,
                                  "routing": {"method": "differential_explain"}})
             return True
-        kind = "de" if wants_de(text) else "da" if wants_da(text) else None
-        if kind is None:
+        from zmap_analysis import DE_CUE
+
+        lower = normalized(text)
+        if not (zda.wants_de(text) or zda.wants_da(text) or DE_CUE.search(lower)):
             return False
         if not (isinstance(context, dict) and context.get("upload_id")):
+            if not (zda.wants_de(text) or zda.wants_da(text)):
+                return False
             self.send_json(200, {"message": T("请先在「已上传的数据」里选中一份 h5ad 文件，再说要比较哪两组。"),
                                  "local_metadata": True, "routing": {"method": "differential_question"}})
             return True
         try:
             path, file = current_upload(UPLOADS, "", context)
             with h5py.File(path, "r") as dataset:
-                plan = plan_for(path, dataset, text, kind)
+                plan = None
+                if not zda.wants_da(text) or zda.wants_de(text):
+                    plan = zmap_de.plan_de(path, dataset, text)
+                if plan is None and zda.wants_da(text):
+                    plan = zda.plan_for(path, dataset, text, "da")
         except (MetadataInput, NotDifferential, OSError) as exc:
             self.send_json(200, {"message": str(exc), "local_metadata": True, "routing": {"method": "differential_question"}})
             return True
+        if plan is None:
+            return False                             # marker genes per group, or a DE question the rules decline
         return ask(context, plan)
+
+    def run_differential(self, tab_id, context, plan):
+        """After 「确认」: Wilcoxon and propeller here, the others as a C4 plan."""
+        import h5py
+        import zmap_de
+        import zmap_differential as zda
+
+        dialog = self.server.dialog_for(tab_id)
+        from zmap_topics import differential as differential_topic
+
+        if plan["method"] == "propeller":
+            try:
+                path, file = current_upload(UPLOADS, "", context)
+                with h5py.File(path, "r") as dataset:
+                    rows, info = zda.run_propeller(dataset, plan)
+            except (MetadataInput, OSError, KeyError, ValueError) as exc:
+                dialog.pending_differential = (context, plan)
+                self.send_json(200, {"message": str(exc) + "\n\n" + zda.question(plan), "local_metadata": True,
+                                     "routing": {"method": "differential_question"}})
+                return True
+            message, chart = zda.propeller_reply(file["name"], plan, rows, info)
+            topic = differential_topic(plan, {"method": "propeller", "rows": rows, "info": info}, file["name"], dialog.turn_no)
+            self.send_json(200, {"message": message, "chart": chart, "local_metadata": True, "_topic": topic,
+                                 "routing": {"method": "differential", "op": "propeller"}})
+            return True
+        if plan["method"] == "wilcoxon":
+            from zmap_analysis import NotAnalysis, differential_expression
+            from zmap_lexicon import lexicon_for
+            from zmap_provenance import mark_from_routing
+
+            try:
+                path, file = current_upload(UPLOADS, "", context)
+                with h5py.File(path, "r") as dataset:
+                    reply = mark_from_routing(differential_expression(dataset, file, lexicon_for(path, dataset),
+                                                                      zmap_de.analysis_plan(plan)), dataset)
+            except NotAnalysis as exc:
+                reply = {"message": str(exc), "routing": {"method": "query", "op": "analysis_declined"}}
+            except (MetadataInput, OSError, KeyError, ValueError, TypeError, IndexError, MemoryError) as exc:
+                reply = {"message": T("本机分析没有完成（{0}）。原文件没有改动。", type(exc).__name__),
+                         "routing": {"method": "query", "op": "analysis_failed"}}
+            else:
+                reply["_topic"] = differential_topic(plan, {"method": "wilcoxon"}, file["name"], dialog.turn_no)
+            self.send_json(200, reply)
+            return True
+        self.handle_annotate(tab_id, context, differential_plan=plan)
+        return True
 
     def try_compute_embedding(self, tab_id, text, context):
         """「重新算 PCA/UMAP」: ask before adding X_pca_new / X_umap_new next to existing ones. True when handled."""
@@ -2396,14 +2579,16 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def handle_annotate(self, tab_id, context, mapping_text=None, doublet_methods=None, embedding_plan=None, batch_text=None,
-                        batch_groups=None, batch_overrides=None, differential_plan=None):
+                        batch_groups=None, batch_overrides=None, differential_plan=None, preprocess_plan=None):
         dialog = self.server.dialog_for(tab_id)
         if not dialog.lock.acquire(timeout=LOCK_WAIT):
             self.send_json(200, {"message": T("这个对话里上一步还在等 C4 返回（通常几秒到一两分钟）。不用 C4 的问题可以照常问；这一条请稍后再发一次。")})
             return
         status = 200
         try:
-            if differential_plan is not None:
+            if preprocess_plan is not None:
+                answer = dialog.preprocess_job(context, preprocess_plan)
+            elif differential_plan is not None:
                 answer = dialog.differential_job(context, differential_plan)
             elif batch_text is not None:
                 answer = dialog.batch_job(context, batch_text, batch_groups, batch_overrides)
@@ -2420,7 +2605,8 @@ class Handler(BaseHTTPRequestHandler):
             answer = {"message": str(exc), "run_id": dialog.run_id}
         finally:
             dialog.lock.release()
-        workflow = "differential" if differential_plan is not None else "batch" if batch_text is not None else \
+        workflow = "preprocess" if preprocess_plan is not None else \
+            "differential" if differential_plan is not None else "batch" if batch_text is not None else \
             "embedding" if embedding_plan else \
             ("doublets" if doublet_methods else ("project" if mapping_text else "annotate"))
         routing = answer.get("routing") if (answer.get("routing") or {}).get("method") == "batch_label" else None
@@ -2455,11 +2641,16 @@ class Handler(BaseHTTPRequestHandler):
             return False
         options = intent.alternatives or [intent.card]
         from zmap_differential import wants_da, wants_de
+        from zmap_preprocess import asks_state, wants_preprocess
 
-        if not (wants_de(text) or wants_da(text)):    # the differential step already took every message that names it;
-            options = [card for card in options if card.action != "differential"]   # a lookalike is a count, not DA
-            if not options:
-                return False
+        # Their own steps already took every message that names them: a lookalike here is something else
+        # ("how many cells detect more than 3000 genes" is a count, not HVG selection).
+        if not (wants_de(text) or wants_da(text)):
+            options = [card for card in options if card.action != "differential"]
+        if not (wants_preprocess(text) or asks_state(text)):
+            options = [card for card in options if card.action != "preprocess"]
+        if not options:
+            return False
         from zmap_query import COUNT
 
         lookup = COUNT.search(normalized(text)) or re.search(r"是什么|是多少|(?<![a-z])(?:what|which)\s+(?:is|are)(?![a-z])", normalized(text))
@@ -2542,6 +2733,9 @@ class Handler(BaseHTTPRequestHandler):
             return True
         if card.action == "batch_effect":
             if self.try_batch(tab_id, f"{text} 批次效应", context):
+                return True
+        if card.action == "preprocess":
+            if self.try_preprocess(tab_id, combined, context):
                 return True
         if card.action == "differential":
             if self.try_differential(tab_id, combined, context):
@@ -2911,7 +3105,9 @@ def step_agent(handler, ask, late=False):
         return False
     from zmap_differential import explains, wants_da, wants_de
 
-    if ask.upload and (wants_de(ask.text) or wants_da(ask.text)):
+    from zmap_preprocess import asks_state, wants_preprocess
+
+    if ask.upload and (wants_de(ask.text) or wants_da(ask.text) or wants_preprocess(ask.text) or asks_state(ask.text)):
         return False                      # 「哪些细胞类型变多了」 → a plan confirmed before it runs; 「Milo 和 scCODA 有什么区别」 → notes
     if ask.upload and not wants_advice(ask.text):
         layer = handler.try_query_layer(ask.text, ask.context)       # exact data questions: computed, no model
@@ -3136,6 +3332,11 @@ def step_save(handler, ask):
     return True
 
 
+def step_preprocess(handler, ask):
+    return bool(ask.upload or getattr(ask.dialog, "pending_preprocess", None)) and \
+        handler.try_preprocess(ask.tab_id, ask.raw, ask.context)
+
+
 def step_differential(handler, ask):
     return bool(ask.upload or getattr(ask.dialog, "pending_differential", None)) and \
         handler.try_differential(ask.tab_id, ask.raw, ask.context)
@@ -3211,6 +3412,7 @@ ASK_STEPS = (
     ("agent_follow_up", lambda handler, ask: step_agent(handler, ask, late=True)),
     ("thanks", step_thanks),
     ("file_lookup", step_file_lookup),
+    ("preprocess", step_preprocess),
     ("differential", step_differential),
     ("harmony", step_harmony),
     ("embedding", step_embedding),

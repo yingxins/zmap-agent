@@ -77,6 +77,14 @@ CARDS = (
              "differential expression of RA vs WT", "which genes differ between the two groups", "find marker genes per cluster",
              "what is upregulated in the treated cells", "run a DE test", "compare gene expression between conditions",
              "markers for each cell type", "genes enriched in one group versus the other")),
+    Card("preprocess", "预处理（normalize / log1p / 高变基因 / scale）", "按 ZMAP（zmap-tools）的做法预处理：先确认原始计数在哪一层，再确认 normalize、log1p、高变基因和 scale 的参数，在 C4 上算，结果另存为新文件。",
+         "预处理一下这个数据", "preprocess my data", title_en="Preprocessing (normalize / log1p / HVG / scale)",
+         summary_en="Preprocess the ZMAP (zmap-tools) way: confirm which layer holds the raw counts, then the normalize, log1p, HVG and scale settings; computed on C4 and saved as a new file.",
+         cue="预处理", cue_en="preprocess", action="preprocess", upload=True, c4=True, examples=(
+             "预处理一下这个数据", "帮我 normalize 和 log1p", "标准化一下计数", "做一下归一化和 scale", "选一下高变基因",
+             "按 ZMAP 的方式预处理", "数据有没有标准化过",
+             "preprocess my data", "normalize and log-transform the counts", "log-normalize the data",
+             "select highly variable genes", "is the data already normalized")),
     Card("pseudobulk_de", "pseudobulk 差异表达（PyDESeq2 / edgeR）", "有生物学重复时，按样本×细胞类型把计数加起来，在 C4 上用 PyDESeq2 或 edgeR 比较两组条件；先确认条件、样本和细胞类型列。",
          "用 DESeq2 做 RA 和 WT 的差异表达", "pseudobulk DE of RA vs WT with edgeR", title_en="Pseudobulk differential expression (PyDESeq2 / edgeR)",
          summary_en="With biological replicates, sum counts per sample and cell type and compare two conditions on C4 with PyDESeq2 or edgeR, after confirming the condition, sample and cell-type columns.",
@@ -196,10 +204,10 @@ CARDS = (
 # `eval/run_eval.py --cases cards` checks every card against this, so a card and its code cannot drift apart.
 STEPS = {
     "map_zmap": "mapping", "annotate_zmap": "annotate", "doublets": "doublets", "compute_embedding": "embedding",
-    "plot_embedding": "embedding|upload_analysis", "differential_expression": "upload_analysis",
+    "plot_embedding": "embedding|upload_analysis", "differential_expression": "differential|upload_analysis",
     "compare_reference": "upload_analysis", "distribution": "router", "pca_permutation": "upload_analysis",
     "annotation_threshold": "upload_analysis", "gene_panels": "upload_analysis", "celltype_crosstab": "upload_analysis",
-    "batch_effect": "batch", "batch_correction": "harmony", "pseudobulk_de": "differential",
+    "batch_effect": "batch", "batch_correction": "harmony", "pseudobulk_de": "differential", "preprocess": "preprocess",
     "differential_abundance": "differential", "zmap_markers": "markers", "help": "help", "zmap_expression": "router",
     "chitchat": "thanks", "metadata": "router|file_lookup",
 }

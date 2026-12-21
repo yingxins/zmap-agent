@@ -122,9 +122,36 @@ values run every combination (up to 9) and are shown side by side. Keys carry th
 - **Next steps**: after an evaluation, "what should I do next?" says which parameter of the method to change for the
   next round, or which other method to compare (or that it is over-corrected, or done).
 
+### Preprocessing
+
+"preprocess my data" (「预处理」) follows zmap-tools' `preprocess_adata_query` and asks first:
+
+1. **raw counts** – every matrix in the file is checked (integers? negative values? library sizes) and the one with
+   raw counts is proposed ("counts in layers/raw" to choose another);
+2. **normalize** – each cell scaled to `target_sum` (1e6 as ZMAP; "target_sum 1e4" for scanpy's usual value);
+3. **log1p** – natural log ("no log1p" to skip);
+4. **highly variable genes** – the file's own `var.highly_variable` if it has them, otherwise selected with scanpy
+   ("n_top_genes 3000", "flavor seurat_v3", "HVG by sample", "recompute HVG");
+5. **scale** – the highly variable genes only, centred, divided by their sd and clipped at ±10, skipped when the file
+   already has them ("no scaling", "max_value 5").
+
+The statistics (cell totals, the HVG table, each HVG's mean and sd) are computed on C4 with scanpy; the new file is
+written locally from them, so the full matrix does not travel back: `X` = log-normalised CSR, the counts stay in their
+layer (moved to `layers/counts` when they were `X`, the old `X` kept as `layers/X_before_preprocessing`),
+`var.highly_variable` and HVG statistics, `obsm['X_scaled_hvg']`, and the settings in
+`uns['ZMAP_preprocessing']['query']` with zmap-tools' keys. Checked against scanpy: X, the HVG set and the scaled
+values agree. "is the data normalized?" answers from the file without computing.
+
 ### Differential expression and abundance
 
-Both compare two conditions with biological replicates. The plan names the condition column and the two groups
+Every comparison is shown as a plan first: the groups, the method, its parameters and the plots, each changeable
+by reply ("use Wilcoxon", "FDR 0.1", "log2FC 1", "top 30", "add a heatmap", "only volcano and MA plot").
+Expression comparisons default to pseudobulk PyDESeq2 when the compared groups have biological replicates, and to
+the local Wilcoxon test otherwise (cell types, clusters, one group against the rest). Plots: volcano, MA, heatmap of
+the top genes (cells for Wilcoxon, samples for pseudobulk), dot plot and violins (Wilcoxon). Marker genes per group
+("markers for each cluster") run directly without a plan.
+
+Abundance and pseudobulk compare two conditions with biological replicates. The plan names the condition column and the two groups
 (the first named is tested against the second; a control-like label such as WT is the reference), the replicate
 column (a column nested in the condition with at least 2 samples per group) and the cell-type column; reply to
 change any of them ("reference RA", "sample column fish_id", "use edgeR", "min_cells 20") and "confirm" to run.
@@ -218,7 +245,8 @@ development tool for a setup that has them. See `eval/README.md`.
 | `zmap_metadata.py`, `zmap_h5ad.py`, `zmap_availability.py`, `zmap_crosstab.py` | reading `.h5ad` files |
 | `zmap_embedding.py`, `zmap_harmony.py`, `zmap_assess.py`, `zmap_batch.py` | UMAP / PCA, batch correction (Harmony, Scanorama, scVI), batch assessment, scIB |
 | `zmap_annotate.py`, `zmap_annotate_c4.py`, `zmap_doublets.py`, `zmap_threshold.py` | cluster jobs (local side and cluster side) |
-| `zmap_differential.py` | differential expression (pseudobulk) and abundance: plans, propeller, result replies |
+| `zmap_de.py`, `zmap_differential.py` | differential expression (plan, methods, plots) and abundance (propeller, Milo, scCODA) |
+| `zmap_preprocess.py` | preprocessing: raw-count detection, normalize / log1p / HVG / scale, writing the new file |
 | `zmap_analysis.py`, `zmap_markers.py`, `zmap_pca_test.py`, `zmap_filter.py`, `zmap_gene_panels.py` | local analyses |
 | `zmap_portal.py`, `query_*.py` | ZMAP website, cluster and P32 queries |
 | `zmap_i18n.py`, `i18n/` | translations |

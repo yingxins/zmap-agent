@@ -96,7 +96,9 @@ def read(question, lexicon, recent, decide, topic=None):
     """The model's reading of the question, as a dict that fits the schema (or ParserUnavailable)."""
     from zmap_cards import ACTIONS
 
-    actions = [card for card in ACTIONS if card.action not in ("help", "chitchat")]
+    # preprocessing is asked for by name (zmap_preprocess catches every wording before this): listing it here only
+    # gives the model one more card to misread a count question as
+    actions = [card for card in ACTIONS if card.action not in ("help", "chitchat", "preprocess")]
     if lexicon is None:
         actions = [card for card in actions if not card.upload]
         listing, columns, groupable = "(no file selected)", [], []
