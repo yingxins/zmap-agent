@@ -108,10 +108,43 @@ def drop_pending(root, upload_id):
         shutil.rmtree(root / PENDING / upload_id)
 
 
-def clean_pending(root, max_age=24 * 3600):
-    """Unsaved results nobody answered for a day are removed (at start-up)."""
+REPLACED = ".replaced"        # the previous version of a file a result was written into (kept for a week)
+
+
+def replace_original(root, result_id, original_id):
+    """「保存到原文件」: the result (it already holds everything the original had) takes the original's place,
+    under the original's name and id; the previous version is kept in uploads/.replaced/<id>/ for a week."""
     import time
 
+    original = saved_dataset(root, original_id)
+    if is_pending(root, result_id):
+        result = next(p for p in (root / PENDING / result_id).iterdir() if p.is_file())
+    else:
+        result = saved_dataset(root, result_id)
+    backup = root / REPLACED / original_id
+    backup.mkdir(parents=True, exist_ok=True)
+    kept = backup / f"{time.strftime('%Y%m%d-%H%M%S')}__{original.name}"
+    original.rename(kept)
+    result.rename(original)
+    shutil.rmtree(result.parent, ignore_errors=True)
+    return original, kept
+
+
+def clean_pending(root, max_age=24 * 3600):
+    """Unsaved results nobody answered for a day are removed (at start-up), and replaced versions after a week."""
+    import time
+
+    replaced = root / REPLACED
+    if replaced.is_dir():
+        for directory in replaced.iterdir():
+            try:
+                for item in directory.iterdir():
+                    if time.time() - item.stat().st_mtime > 7 * 24 * 3600:
+                        item.unlink()
+                if not any(directory.iterdir()):
+                    directory.rmdir()
+            except OSError:
+                continue
     folder = root / PENDING
     if not folder.is_dir():
         return

@@ -230,12 +230,17 @@ def question(plan):
     elif not plan["scale"]:
         lines.append(T("4. scale：不做"))
     else:
-        lines.append(T("4. scale：只对高变基因，减均值、除以标准差，截断在 ±{0:g}", plan["max_value"]) if plan["zero_center"]
-                     else T("4. scale：只对高变基因，除以标准差（不减均值），截断在 {0:g}", plan["max_value"]))
+        if plan["max_value"] is None:
+            lines.append(T("4. scale：只对高变基因，减均值、除以标准差，不截断") if plan["zero_center"]
+                         else T("4. scale：只对高变基因，除以标准差（不减均值），不截断"))
+        else:
+            lines.append(T("4. scale：只对高变基因，减均值、除以标准差，截断在 ±{0:g}", plan["max_value"]) if plan["zero_center"]
+                         else T("4. scale：只对高变基因，除以标准差（不减均值），截断在 {0:g}", plan["max_value"]))
     lines.append(T("结果另存为新文件：X 换成 normalize/log 后的值，原始计数留在 {0}，高变基因记在 var，scale 后的值在 obsm['{1}']，"
                    "参数记在 uns['ZMAP_preprocessing']。原文件不变。", target_counts(plan), SCALED_KEY))
     lines.append(T("回复「确认」开始；要改就直接写，例如「counts 用 layers/raw」「target_sum 1e4」「不做 log1p」"
-                   "「n_top_genes 3000」「HVG 按 sample」「flavor seurat_v3」「重新选 HVG」「不 scale」「max_value 5」；回复「取消」放弃。"))
+                   "「n_top_genes 3000」「HVG 按 sample」「flavor seurat_v3」「重新选 HVG」「不 scale」「max_value 5」「不截断」，"
+                   "或只写要做的步骤编号，例如「1 2」；回复「取消」放弃。"))
     return "\n".join(lines)
 
 
@@ -249,6 +254,19 @@ def update(plan, text):
     state = plan["state"]
     changed = []
     paths = [m["path"] for m in state["matrices"]]
+    steps = re.fullmatch(r"\s*(?:只做|只要|做|就做|only|just|do)?\s*(?:第|step\s*)?([1-4](?:\s*(?:[,，、和与]|and|&|\s)\s*(?:第)?[1-4])*)"
+                         r"\s*(?:步|steps?)?\s*(?:就行|就好|吧)?\s*[.。!！]?\s*", lower)
+    if steps:                                   # 「1 2」: the numbered steps of the question to keep
+        chosen = {int(d) for d in re.findall(r"[1-4]", steps.group(1))}
+        if 1 not in chosen:
+            raise NotPreprocess(T("第 1 步 normalize 是后面几步的前提，不能跳过。"))
+        plan["log1p"] = 2 in chosen
+        if 3 in chosen or 4 in chosen:
+            plan["hvg_mode"] = plan["hvg_mode"] if plan["hvg_mode"] != "skip" else ("reuse" if state["hvg"] else "compute")
+        else:
+            plan["hvg_mode"] = "skip"
+        plan["scale"] = 4 in chosen
+        return ["steps"]
     if re.search(r"(?:原始计数|计数层|counts?|raw\s*count(?:\s*layer)?)\s*(?:用|是|改成|改为|换成|在|=|:|：|"
                  r"(?:is|are|in|from|use|=)\s)", lower):
         named = [p for p in paths if re.search(r"(?<![\w/])" + re.escape(p.casefold()) + r"(?![\w])", lower)] or \
@@ -321,6 +339,11 @@ def update(plan, text):
             raise NotPreprocess(T("scale 只对高变基因做，先要选高变基因。"))
         plan["scale"] = True
         changed.append("scale")
+    if re.search(r"不\s*(?:要)?\s*(?:截断|clip)|(?<![a-z])(?:no|without|don'?t)\s+clip\w*|max_?value\s*(?:=|:)?\s*none", lower):
+        if plan["hvg_mode"] == "skip":
+            raise NotPreprocess(T("scale 只对高变基因做，先要选高变基因。"))
+        plan["max_value"], plan["scale"] = None, True          # 「No clip」: scale, but keep the extreme values
+        changed.append("max_value")
     m = re.search(r"max_?value\s*(?:=|:|：|为|是|改成)?\s*([0-9.]+)", lower)
     if m:
         value = float(m.group(1))
@@ -338,7 +361,8 @@ def job_spec(plan):
     return {"target_sum": float(plan["target_sum"]), "log1p": bool(plan["log1p"]),
             "hvg": {"mode": plan["hvg_mode"], "n_top_genes": int(plan["n_top_genes"]), "flavor": plan["flavor"],
                     "batch_key": plan["batch_key"] or ""},
-            "scale": {"do": bool(plan["scale"]), "max_value": float(plan["max_value"]),
+            "scale": {"do": bool(plan["scale"]),
+                      "max_value": None if plan["max_value"] is None else float(plan["max_value"]),
                       "zero_center": bool(plan["zero_center"])}}
 
 
@@ -516,10 +540,9 @@ def write_preprocessed(root, source, arrays, record, plan, pending=True):
                         where = position[indices[lo:hi]]
                         keep = where >= 0
                         block[rows[keep], where[keep]] = values[lo:hi][keep]
-                        if centre:
-                            block = np.clip((block - mean) / std, -limit, limit)
-                        else:
-                            block = np.minimum(block / std, limit)
+                        block = (block - mean) / std if centre else block / std
+                        if limit is not None:
+                            block = np.clip(block, -limit, limit) if centre else np.minimum(block, limit)
                         scaled[start:stop] = block.astype(np.float32)
                     summary["scaled"] = True
             uns = _ensure_dict(dataset, "uns")
@@ -582,8 +605,11 @@ def reply_lines(file_name, plan, data, summary):
         how = T("沿用文件里的") if spec["hvg"]["mode"] == "reuse" else T("scanpy flavor {0}", spec["hvg"]["flavor"])
         lines.append(T("· 高变基因：{0:,} 个（{1}），记在 var.highly_variable", summary["n_hvg"], how))
     if summary["scaled"]:
+        limit = spec["scale"]["max_value"]
         lines.append(T("· scale：{0:,} 个高变基因，截断在 ±{1:g}，存在 obsm['{2}']，均值和标准差在 var.scale_mean / var.scale_std",
-                       summary["n_hvg"], spec["scale"]["max_value"], SCALED_KEY))
+                       summary["n_hvg"], limit, SCALED_KEY) if limit is not None else
+                     T("· scale：{0:,} 个高变基因，不截断，存在 obsm['{1}']，均值和标准差在 var.scale_mean / var.scale_std",
+                       summary["n_hvg"], SCALED_KEY))
     if data.get("non_integer_fraction"):
         lines.append(T("注意：计数里有 {0:.1%} 的值不是整数。", data["non_integer_fraction"]))
     if data.get("zero_libraries"):

@@ -974,7 +974,8 @@ def validate_preprocess(spec):
               and (hvg.get("mode") != "compute" or (200 <= int(hvg.get("n_top_genes", 2000)) <= 20000
                                                     and hvg.get("flavor") in ("seurat", "cell_ranger", "seurat_v3")))
               and isinstance(hvg.get("batch_key") or "", str)
-              and isinstance(scale.get("do"), bool) and 0 < float(scale.get("max_value", 10)) <= 100
+              and isinstance(scale.get("do"), bool)
+              and (scale.get("max_value") is None or 0 < float(scale.get("max_value")) <= 100)
               and isinstance(scale.get("zero_center", True), bool)
               and not (scale.get("do") and hvg.get("mode") == "skip"))
     except (TypeError, ValueError):

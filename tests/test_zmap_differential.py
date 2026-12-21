@@ -187,3 +187,20 @@ class MethodTests(unittest.TestCase):
                 self.skipTest(str(exc))
         hits = set(result.index[(result["fdr"] < 0.05) & (result["log2fc"] > 1)].astype(int))
         self.assertTrue(set(range(10)) <= hits, hits)
+
+
+class SpecialFunctionTests(unittest.TestCase):
+    """propeller runs here without scipy (the local scipy may not load); the replacements match scipy."""
+
+    @unittest.skipUnless(importlib.util.find_spec("scipy"), "needs scipy to compare with")
+    def test_against_scipy(self):
+        from scipy.special import digamma, polygamma
+        from scipy.stats import t
+
+        x = np.array([0.05, 0.3, 1, 2.5, 5.7, 9.9, 33, 1e3, 1e6])
+        np.testing.assert_allclose(diff._digamma(x), digamma(x), rtol=1e-9)
+        np.testing.assert_allclose(diff._polygamma(1, x), polygamma(1, x), rtol=1e-9)
+        np.testing.assert_allclose(diff._polygamma(2, x), polygamma(2, x), rtol=1e-9)
+        for df in (1, 2.5, 5, 20, 77.7, 1e4):
+            values = np.array([0, 0.1, 0.5, 1.3, 2.7, 5, 12, 40])
+            np.testing.assert_allclose(diff._t_two_sided(values, df), 2 * t.sf(values, df), rtol=1e-9)

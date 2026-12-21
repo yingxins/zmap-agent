@@ -388,10 +388,88 @@ def job_spec(plan):
 
 
 # ───────────────────────────── propeller (here) ─────────────────────────────
+# Special functions without scipy: the local Python may have a scipy whose compiled parts do not load (a missing
+# LAPACK on macOS), and propeller runs here. Accurate to ~1e-11, checked against scipy and R limma in the tests.
+def _digamma(x):
+    x = np.asarray(x, dtype=float).copy()
+    result = np.zeros_like(x)
+    while np.any(x < 6):
+        small = x < 6
+        result[small] -= 1 / x[small]
+        x[small] += 1
+    inv = 1 / x
+    inv2 = inv * inv
+    return result + np.log(x) - 0.5 * inv - inv2 * (1 / 12 - inv2 * (1 / 120 - inv2 * (1 / 252 - inv2 * (1 / 240 - inv2 / 132))))
+
+
+def _polygamma(n, x):
+    """Trigamma (n=1) and tetragamma (n=2)."""
+    x = np.asarray(x, dtype=float).copy()
+    result = np.zeros_like(x)
+    while np.any(x < 10):
+        small = x < 10
+        result[small] += (1 / x[small] ** 2) if n == 1 else (-2 / x[small] ** 3)
+        x[small] += 1
+    inv = 1 / x
+    if n == 1:
+        series = inv + inv ** 2 / 2 + inv ** 3 / 6 - inv ** 5 / 30 + inv ** 7 / 42 - inv ** 9 / 30 + 5 * inv ** 11 / 66
+    else:
+        series = -inv ** 2 - inv ** 3 - inv ** 4 / 2 + inv ** 6 / 6 - inv ** 8 / 6 + 3 * inv ** 10 / 10 - 5 * inv ** 12 / 6
+    return result + series
+
+
+def _betacf(a, b, x):
+    """Continued fraction of the regularised incomplete beta function (Numerical Recipes)."""
+    tiny = 1e-300
+    qab, qap, qam = a + b, a + 1, a - 1
+    c, d = 1.0, 1 - qab * x / qap
+    d = 1 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 1000):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1 + aa * d
+        d = 1 / (d if abs(d) > tiny else tiny)
+        c = 1 + aa / c if abs(1 + aa / c) > tiny else tiny
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1 + aa * d
+        d = 1 / (d if abs(d) > tiny else tiny)
+        c = 1 + aa / c if abs(1 + aa / c) > tiny else tiny
+        delta = d * c
+        h *= delta
+        if abs(delta - 1) < 1e-15:
+            break
+    return h
+
+
+def _betainc(a, b, x):
+    if x <= 0:
+        return 0.0
+    if x >= 1:
+        return 1.0
+    front = math.exp(math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log1p(-x))
+    if x < (a + 1) / (a + b + 2):
+        return front * _betacf(a, b, x) / a
+    return 1 - front * _betacf(b, a, 1 - x) / b
+
+
+def _t_two_sided(t, df):
+    """Two-sided p-values of a t statistic (normal when df is infinite)."""
+    out = []
+    for value in np.atleast_1d(np.asarray(t, dtype=float)):
+        if not math.isfinite(value):
+            out.append(0.0 if math.isinf(value) else float("nan"))
+        elif math.isinf(df):
+            out.append(math.erfc(abs(value) / math.sqrt(2)))
+        else:
+            out.append(_betainc(df / 2, 0.5, df / (df + value * value)))
+    return np.asarray(out)
+
+
 def _trigamma_inverse(x):
     """limma's trigammaInverse: y with trigamma(y) = x (Newton iteration)."""
-    from scipy.special import polygamma
-
+    polygamma = _polygamma
     x = np.asarray(x, dtype=float)
     y = np.where(x > 1e7, 1 / np.sqrt(np.maximum(x, 1e-300)), np.where(x < 1e-6, 1 / np.maximum(x, 1e-300), 0.5 + 1 / x))
     for _ in range(50):
@@ -405,7 +483,7 @@ def _trigamma_inverse(x):
 
 def squeeze_var(var, df):
     """limma's squeezeVar (fitFDist, not robust): prior df d0 and variance s0², and the posterior variances."""
-    from scipy.special import digamma, polygamma
+    digamma, polygamma = _digamma, _polygamma
 
     var = np.maximum(np.asarray(var, dtype=float), 1e-12)
     z = np.log(var)
@@ -414,7 +492,7 @@ def squeeze_var(var, df):
     evar = ((e - emean) ** 2).sum() / max(len(e) - 1, 1) - float(np.mean(polygamma(1, df / 2)))
     if evar > 0:
         d0 = 2 * float(_trigamma_inverse(evar))
-        s0 = math.exp(emean + digamma(d0 / 2) - math.log(d0 / 2))
+        s0 = math.exp(emean + float(digamma(d0 / 2)) - math.log(d0 / 2))
         post = (d0 * s0 + df * var) / (d0 + df)
     else:
         d0, s0 = math.inf, float(var.mean())          # limma ≥ 3.58: the plain mean when the prior df is infinite
@@ -425,8 +503,6 @@ def squeeze_var(var, df):
 def propeller(types, samples, groups_of_sample, reference, test):
     """speckle's propeller for two groups: per-sample cell-type proportions, arcsine square root, a two-group linear
     model per cell type, empirical-Bayes moderated t (limma eBayes, not robust), BH-adjusted."""
-    from scipy.stats import t as t_dist
-
     from zmap_analysis import benjamini_hochberg
 
     names = sorted({c for c in types if c is not None}, key=str)
@@ -449,7 +525,7 @@ def propeller(types, samples, groups_of_sample, reference, test):
     d0, _, post = squeeze_var(var, np.full(len(names), float(df)))
     t_stat = diff / np.sqrt(post * (1 / n_a + 1 / n_b))
     total_df = min(df + d0, df * len(names))          # limma: df.total capped at the pooled residual df
-    p = 2 * t_dist.sf(np.abs(t_stat), total_df)
+    p = _t_two_sided(t_stat, float(total_df))
     fdr = benjamini_hochberg(p)
     mean_a, mean_b = props[~in_test].mean(axis=0), props[in_test].mean(axis=0)
     rows = []

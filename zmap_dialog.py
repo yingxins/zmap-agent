@@ -737,6 +737,7 @@ class Dialog:
             self.pending_save = {"upload_id": done["upload_id"], "name": done["name"],
                                  "original": {"upload_id": info["path"].parent.name, "name": info["path"].name}}
             lines += [T("要保存这个结果吗？"), T("· 保存：存为 {0}，之后在「已上传的数据」里能找到", done["name"]),
+                      T("· 保存到原文件：直接写进 {0}，不另建新文件", info["path"].name),
                       T("· 不保存：丢掉，回到原来的 {0}", info["path"].name)]
         lines.append(T("来源 C4 · scanpy {0} · 作业 {1}", data.get("scanpy", "?"), run_id))
         reply = {"message": "\n".join(lines), "run_id": run_id, "routing": {"method": "c4", "workflow": "preprocess"},
@@ -861,6 +862,8 @@ class Dialog:
             return {"message": data.get("message") or T("C4 没有返回可提交的计划。"), "data": data, "run_id": self.run_id}
         info = self.annotations.setdefault(self.run_id, {"path": path, "file": file, "args": args, "n_cells": n_cells,
                                                          "uploaded": bool(data.get("uploaded")), "layer": matrix})
+        if spec.get("chain"):
+            info["chain"] = list(spec["chain"])         # 「三种都试」: the methods to offer after this one
         if data.get("state") != "planned":
             return self.annotation_reply(data)
         token = secrets.token_urlsafe(18)
@@ -982,8 +985,24 @@ class Dialog:
                                  "original": {"upload_id": info["path"].parent.name, "name": info["path"].name}}
             message += "\n" + T("要保存这个结果吗？") + "\n" + "\n".join([
                 T("· 保存：存为 {0}，之后在「已上传的数据」里能找到", done["name"]),
+                T("· 保存到原文件：直接写进 {0}，不另建新文件", info["path"].name),
                 T("· 不保存：丢掉，回到原来的 {0}", info["path"].name)]) + "\n" + \
                 T("不回答也可以先接着问（比如「效果好吗」「评估批次效应」）；没保存的结果一天后会自动删除。")
+        chain = info.get("chain") or []
+        if chain and harmony_run:
+            # 「三种都试」: the next method on this result file, so every result ends up in one file
+            from zmap_harmony import METHODS, NotHarmony, harmony_plan, notes as harmony_notes, question as harmony_question
+
+            try:
+                with h5py.File(path, "r") as dataset:
+                    following = harmony_plan(path, dataset, f"用 {METHODS[chain[0]]['label']} 批次用 {batch_key}")
+                following["chain"] = chain[1:]
+                following["notes"] = harmony_notes(path, following)
+                self.pending_harmony = ({**file, "table": "obs"}, following)
+                message += "\n\n" + T("接着用 {0}，在这个结果文件上算（几种结果会在同一个文件里）：", METHODS[chain[0]]["label"]) + \
+                    "\n" + harmony_question(following)
+            except (NotHarmony, OSError, KeyError) as exc:
+                message += "\n" + T("没能接着准备 {0}：{1}", METHODS[chain[0]]["label"], exc)
         message += "\n" + T("来源 C4 · scanpy · 作业 {0}", run_id)
         reply = {"message": message, "run_id": run_id, "routing": {"method": "c4", "workflow": "embedding"},
                  "dataset_context": {**file, "table": "obs"}}
@@ -1163,6 +1182,12 @@ class Dialog:
         topic = annotation_topic(done.get("unassigned", 0.0), threshold, done.get("top") or [], done["name"], self.turn_no,
                                  done.get("own"))
         message += "\n" + "\n".join(summary_block(topic, readings=2, steps=3))
+        if info.get("path") and info["path"].parent.name != done["upload_id"]:
+            # already saved as a new upload; 「保存到原文件」 puts it in the original's place instead
+            self.pending_save = {"upload_id": done["upload_id"], "name": done["name"], "saved": True,
+                                 "original": {"upload_id": info["path"].parent.name, "name": info["path"].name}}
+            message += "\n" + T("结果已另存为 {0}。想直接写进原来的 {1}、不另建新文件，可以说「保存到原文件」。",
+                                 done["name"], info["path"].name)
         message += "\n" + T("来源 C4 · zmap-tools baseline2 / baseline_tissue · 作业 {0}", run_id)
         table = {**done["table"], "kind": "metadata_summary", "upload_id": done["upload_id"], "name": done["name"]}
         options = [{"label": T("投影到 ZMAP UMAP"), "chart": done["chart"]}] if done.get("chart") else []
@@ -1299,6 +1324,45 @@ def call_c4(args):
 
 def c4_json(argv, input_bytes=None):
     return c4_json_result(ssh_capture(argv, input_bytes))
+
+
+LABEL_FOLLOWUP = (re.compile(r"\s*(?:那|那么|那在|那么在|在)?\s*(.+?)\s*(?:里|组|组里|中)?\s*(?:的)?呢\s*[?？]?\s*"),
+                  re.compile(r"\s*(?:and\s+)?(?:how|what)\s+about\s+(?:the\s+|in\s+(?:the\s+)?)?(.+?)"
+                             r"(?:\s+(?:group|cells|ones|condition|samples?))?\s*[?？.!]*\s*", re.I))
+
+
+def label_followup(dialog, text, context):
+    """「how about the WT?」「那 WT 呢」 right after a data question that named another label of the same obs
+    column (「asip1 in the RA group」): the same question for the new label. None otherwise."""
+    if not (isinstance(context, dict) and context.get("upload_id")) or not dialog.recent:
+        return None
+    match = next((m for m in (pattern.fullmatch(text) for pattern in LABEL_FOLLOWUP) if m), None)
+    if match is None or len(match.group(1)) > 40:
+        return None
+    label = match.group(1).strip().strip("「」\"'")
+    previous = dialog.recent[-1].get("question") or ""
+    if not previous or normalized(label) in normalized(previous):
+        return None
+    import h5py
+
+    from zmap_differential import obs_columns
+
+    try:
+        path = current_upload(UPLOADS, "", context)[0]
+        with h5py.File(path, "r") as dataset:
+            columns, _ = obs_columns(dataset)
+    except (MetadataInput, OSError, KeyError):
+        return None
+    for values in columns.values():
+        labels = {str(v) for v in values if v is not None}
+        new = next((v for v in labels if normalized(v) == normalized(label)), None)
+        if new is None:
+            continue
+        for old in sorted(labels - {new}, key=len, reverse=True):
+            pattern = re.compile(r"(?<![\w])" + re.escape(old) + r"(?![\w])", re.I)
+            if pattern.search(previous):
+                return pattern.sub(new, previous, count=1)
+    return None
 
 
 def json_safe(value):
@@ -1994,6 +2058,12 @@ class Handler(BaseHTTPRequestHandler):
                     return
             self.ask_record["_effective"] = payload["text"]
         if self.path == "/ask" and isinstance(payload.get("text"), str):
+            swapped = label_followup(self.server.dialog_for(tab_id), payload["text"], payload.get("dataset_context"))
+            if swapped is not None:              # 「how about the WT?」 after a question about RA: that question for WT
+                if getattr(self, "ask_record", None) is not None:
+                    self.ask_record["_effective"] = swapped
+                    self.ask_record["label_followup"] = swapped
+                payload["text"] = swapped
             # The rule-based steps, in priority order (ASK_STEPS). The first one that answers ends the request;
             # what none of them takes goes on to the ZMAP / C4 router below.
             ask = Ask(tab_id, payload["text"], payload.get("dataset_context"), payload.get("gene_context"),
@@ -2192,7 +2262,13 @@ class Handler(BaseHTTPRequestHandler):
                                      label_of(dialog.pending_harmony[1]["harmony"]))
             self.send_json(200, {"message": message, "local_metadata": True, "routing": {"method": "harmony_explain"}})
             return True
+        from zmap_harmony import chain_after, wants_all_methods
+
         asking, dialog.pending_harmony = dialog.pending_harmony, None
+        if asking is not None and wants_all_methods(text):        # 「三种都试」 while confirming one of them
+            context_then, plan = asking
+            plan["chain"] = chain_after(plan)
+            return ask(context_then, plan)
         if asking is not None:                      # 「计算前请确认参数」
             context_then, plan = asking
             try:
@@ -2214,7 +2290,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, {"message": T("好的，没有去批次。"), "local_metadata": True,
                                      "routing": {"method": "harmony_question"}})
                 return True
-        if not wants_harmony(text):
+        everything = wants_all_methods(text) and bool(re.search(
+            r"批次|方法|harmony|scanorama|scvi|(?<![a-z])(?:batch|method|methods|integrat\w*)(?![a-z])", normalized(text)))
+        if not (wants_harmony(text) or everything):
             return False
         if not (isinstance(context, dict) and context.get("upload_id")):
             self.send_json(200, {"message": T("请先在「已上传的数据」里选中一份 h5ad 文件，再说「去除批次效应」。"),
@@ -2224,6 +2302,8 @@ class Handler(BaseHTTPRequestHandler):
             path, file = current_upload(UPLOADS, "", context)
             with h5py.File(path, "r") as dataset:
                 plan = harmony_plan(path, dataset, text)
+            if everything:
+                plan["chain"] = chain_after(plan)
             plan["notes"] = harmony_notes(path, plan)
             question(plan)
         except (MetadataInput, NotHarmony, OSError) as exc:
@@ -2324,6 +2404,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.run_differential(tab_id, context_then, plan)
         from zmap_differential import explains, methods_comparison
 
+        if zmap_de.asks_layer(text) and isinstance(context, dict) and context.get("upload_id"):
+            try:                                  # 「差异表达用的是哪个 layer」: from the file, not a guess
+                path, file = current_upload(UPLOADS, "", context)
+                with h5py.File(path, "r") as dataset:
+                    message = zmap_de.layer_answer(dataset, file["name"])
+            except (MetadataInput, OSError) as exc:
+                message = str(exc)
+            self.send_json(200, {"message": message, "local_metadata": True, "routing": {"method": "differential_layers"}})
+            return True
         if explains(text):                          # 「Milo 和 scCODA 有什么区别」 is a question, not a run
             self.send_json(200, {"message": methods_comparison(text), "local_metadata": True,
                                  "routing": {"method": "differential_explain"}})
@@ -3183,7 +3272,13 @@ def step_agent(handler, ask, late=False):
 
     from zmap_preprocess import asks_state, wants_preprocess
 
-    if ask.upload and (wants_de(ask.text) or wants_da(ask.text) or wants_preprocess(ask.text) or asks_state(ask.text)):
+    from zmap_de import asks_layer
+
+    from zmap_harmony import wants_all_methods
+
+    if ask.upload and (wants_de(ask.text) or wants_da(ask.text) or wants_preprocess(ask.text) or asks_state(ask.text)
+                       or asks_layer(ask.text) or (wants_all_methods(ask.text) and (
+                           getattr(ask.dialog, "pending_harmony", None) or re.search(r"批次|方法|batch|method", ask.text, re.I)))):
         return False                      # 「哪些细胞类型变多了」 → a plan confirmed before it runs; 「Milo 和 scCODA 有什么区别」 → notes
     if ask.upload and not wants_advice(ask.text):
         layer = handler.try_query_layer(ask.text, ask.context)       # exact data questions: computed, no model
@@ -3358,7 +3453,16 @@ SAVE_YES = re.compile(r"\s*(?:好的?[，,]?\s*)?(?:保存|存下来|存一下|�
 SAVE_NO = re.compile(r"\s*(?:不保存|不用保存|不要保存|别保存|不存|丢掉|不要了|don'?t\s+save(?:\s+it)?|do\s+not\s+save|discard(?:\s+it)?|no,?\s+(?:don'?t\s+)?(?:save|keep)(?:\s+it)?)\s*[。.!！]?\s*", re.I)
 
 
+SAVE_INTO = re.compile(
+    r"(?:保存|存|写)\s*(?:到|进|在)\s*(?:原(?:来的)?|当前|现在的?|这个)\s*(?:文件|数据|数据集|h5ad)|覆盖原文件|不要?(?:新建|另存|生成新)|"
+    r"(?<![a-z])(?:save|store|write|keep)\s+(?:it\s+|the\s+results?\s+)?(?:in|into|to)\s+(?:the\s+)?"
+    r"(?:current|original|same|existing|this)(?:\s+(?:dataset|file|h5ad|data))?(?![a-z])|instead\s+of\s+(?:creating|making|saving)\s+a\s+new|"
+    r"overwrite\s+(?:the\s+)?(?:original|current|file|dataset)", re.I)
+
+
 def save_answer(text):
+    if SAVE_INTO.search(text):
+        return "into"
     if SAVE_NO.fullmatch(text):
         return "no"
     if SAVE_YES.fullmatch(text):
@@ -3381,10 +3485,35 @@ def step_save(handler, ask):
 
     dialog = handler.server.dialog_for(ask.tab_id)
     waiting = dialog.pending_save
+    if not waiting and save_answer(ask.raw) == "into":   # asked before any result: how it works
+        handler.send_json(200, {"message": T("可以。每次算完（PCA/UMAP、去批次、预处理、ZMAP 注释等）我会问怎么保存，回复「保存到原文件」"
+                                             "就把结果直接写进当前的文件，不另建新文件；原来的版本会在 uploads/.replaced/ 里留一周，"
+                                             "以防需要找回。回复「保存」则另存为新文件。"),
+                                "local_metadata": True, "routing": {"method": "save_result"}})
+        return True
     answer = save_answer(ask.raw) if waiting else None
     if answer is None:
         return False
     dialog.pending_save = None
+    original = waiting.get("original") or {}
+    if answer == "into":
+        from zmap_uploads import replace_original
+
+        try:
+            path, kept = replace_original(UPLOADS, waiting["upload_id"], original["upload_id"])
+        except (UploadError, OSError, KeyError, StopIteration) as exc:
+            handler.send_json(200, {"message": T("没能写进原文件：{0}", exc), "local_metadata": True,
+                                    "routing": {"method": "save_result"}})
+            return True
+        handler.send_json(200, {"message": T("已把结果写进原文件 {0}，没有另建新文件。原来的版本备份在 uploads/.replaced/{1}/，一周后自动删除。",
+                                             path.name, original["upload_id"]),
+                                "local_metadata": True, "routing": {"method": "save_result"}, "saved_files_changed": True,
+                                "dataset_context": {"upload_id": original["upload_id"], "name": path.name, "table": "obs"}})
+        return True
+    if waiting.get("saved"):                  # already in the list (annotation): only 「保存到原文件」 changes anything
+        handler.send_json(200, {"message": T("{0} 已经保存在「已上传的数据」里了。", waiting["name"]), "local_metadata": True,
+                                "routing": {"method": "save_result"}})
+        return True
     if answer == "yes":
         try:
             path = keep_pending(UPLOADS, waiting["upload_id"])
@@ -3399,7 +3528,6 @@ def step_save(handler, ask):
         drop_pending(UPLOADS, waiting["upload_id"])
     except OSError:
         pass
-    original = waiting.get("original") or {}
     reply = {"message": T("好的，没有保存，结果已丢掉。接下来的问题回到 {0}。", original.get("name", "")), "local_metadata": True,
              "routing": {"method": "save_result"}}
     if original.get("upload_id"):

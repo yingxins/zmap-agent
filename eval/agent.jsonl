@@ -11,3 +11,4 @@
 {"id": "agent-markers-tool", "tags": ["agent", "model"], "turns": [{"text": "which genes mark the RA cells compared with WT?", "expect": {"route": ["markers*", "analysis*", "upload*", "ask.*", "intent*", "c4*", "metadata.*", "query.*"]}}], "upload": "haley"}
 {"id": "agent-command-fast", "tags": ["agent", "model"], "turns": [{"text": "帮我去除批次效应", "expect": {"route": "ask.harmony"}}], "upload": "haley"}
 {"id": "agent-next-step", "tags": ["agent", "model"], "turns": [{"text": "我拿到单细胞数据以后一般应该先做什么？", "expect": {"route": "agent.answer"}}], "upload": "haley"}
+{"id": "agent-why-umap", "tags": ["agent", "upload", "english", "feedback"], "upload": "merfish_emb", "text": "why do we need to draw umap for scRNAseq?", "expect": {"route": "agent.answer"}, "note": "反馈 12-19：问为什么，不是画图"}

@@ -44,6 +44,47 @@ def is_pseudobulk(plan):
     return plan["method"] in ("pydeseq2", "edger")
 
 
+LAYER_QUESTION = re.compile(
+    r"(?:哪个|哪一个|哪层|哪一层|什么|哪些)\s*(?:layer|层|矩阵|数据|表达值|counts?)|用(?:的)?(?:是)?\s*(?:哪|什么)|"
+    r"(?<![a-z])(?:which|what)\s+(?:layer|matrix|data|counts?|expression\s+values?)|"
+    r"(?<![a-z])(?:raw\s+counts?|normali[sz]ed)\s*\?", re.I)
+
+
+def asks_layer(text):
+    """「差异表达用的是哪个 layer」"which layer do you use for DE? raw counts?": a question, answered from the file."""
+    from zmap_analysis import DE_CUE
+
+    lower = normalized(text)
+    return bool(LAYER_QUESTION.search(lower) and (DE_CUE.search(lower) or wants_de(lower) or re.search(r"(?<![a-z])de(?![a-z])", lower)))
+
+
+def layer_answer(dataset, file_name):
+    """Which matrix each DE method reads in this file, and why."""
+    from zmap_analysis import choose_matrix, unit_text
+    from zmap_h5ad import child, frame_info
+    from zmap_preprocess import inspect
+
+    state = inspect(dataset)
+    n_cells = frame_info(child(dataset, "obs"))[0]
+    n_genes = frame_info(child(dataset, "var"))[0]
+    lines = [T("{0} 里差异表达用的矩阵：", file_name)]
+    if state["zmap_preprocessed"] and state["x_kind"] == "log":
+        lines.append(T("· Wilcoxon（本机）：X，已经按 ZMAP 的做法预处理过（log1p），直接用。"))
+    else:
+        try:
+            kind, matrix, _ = choose_matrix(dataset, n_cells, n_genes)
+            lines.append(T("· Wilcoxon（本机）：{0}，按 {1} 算。", matrix, unit_text(kind)))
+        except Exception:  # noqa: BLE001
+            lines.append(T("· Wilcoxon（本机）：没有找到非负的表达矩阵。"))
+    lines.append(T("· pseudobulk（PyDESeq2 / edgeR，C4）：原始计数 {0}，每个样本×细胞类型加起来，不先 normalize（DESeq2 / edgeR 自己做）。",
+                   state["counts"]) if state["counts"] else T("· pseudobulk：这份文件里没有找到原始计数，做不了。"))
+    others = [f"{m['path']}" for m in state["matrices"] if m["path"] != state["counts"]]
+    if others:
+        lines.append(T("其他矩阵（{0}）不用来做差异表达：它们不是整数计数，或已经 log / scale 过。", "、".join(others)))
+    lines.append(T("做差异表达时，确认计划里也会写出用哪个矩阵，可以说「表达值用 <layer>」改。"))
+    return "\n".join(lines)
+
+
 # ───────────────────────────── the plan ─────────────────────────────
 
 def plan_de(path, dataset, text):

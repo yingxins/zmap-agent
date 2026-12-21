@@ -442,7 +442,9 @@ def preprocess(plan, data, summary, name, turn):
         params += ((T("高变基因"), f"{summary['n_hvg']:,}",
                     T("沿用文件里的") if spec["hvg"]["mode"] == "reuse" else f"flavor {spec['hvg']['flavor']}"),)
     if summary.get("scaled"):
-        params += (("max_value", f"{spec['scale']['max_value']:g}", ""), ("zero_center", str(spec["scale"]["zero_center"]), ""))
+        limit = spec["scale"]["max_value"]
+        params += (("max_value", f"{limit:g}" if limit is not None else T("不截断"), ""),
+                   ("zero_center", str(spec["scale"]["zero_center"]), ""))
     terms = (
         (r"target_?sum|每百万|每万|cpm|normaliz|标准化|归一化",
          T("normalize：每个细胞的计数除以它的总计数再乘 target_sum，消除测序深度的差别。ZMAP（zmap-tools）用 1e6（类似 CPM），scanpy 教程常用 1e4；"

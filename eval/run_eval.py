@@ -160,6 +160,10 @@ def classify(reply, events):
         return "ask.preprocess"
     if routing.get("method") == "preprocess_state":
         return "preprocess_state"
+    if routing.get("method") == "save_result":
+        return "save_result"
+    if routing.get("method") == "differential_layers":
+        return "differential_layers"
     if routing.get("method") == "differential_explain":
         return "differential_explain"
     if routing.get("method") == "differential":

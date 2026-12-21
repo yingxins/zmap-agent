@@ -27,7 +27,7 @@ WANTS = re.compile(
     r"批次(?:效应)?\s*(?:校正|矫正|去除|整合|消除)|去批次|整合(?:一下)?(?:这些|各个|不同的?)?\s*(?:样本|批次)|"
     r"(?<![a-z])(?:remove|correct(?:\s+for)?|regress\s+out|get\s+rid\s+of|fix|eliminate)\s+(?:the\s+)?(?:batch(?:es)?|"
     r"batch\s+effects?|sample\s+effects?)(?![a-z])|"
-    r"(?<![a-z])batch(?:[\s-]+effect)?[\s-]+(?:correction|removal|integration)(?![a-z])|"
+    r"(?<![a-z])batch(?:[\s-]+effects?)?[\s-]+(?:correction|correct|removal|remove|removing|integration)(?![a-z])|"
     r"(?<![a-z])integrate\s+(?:the\s+|my\s+)?(?:batches|samples)(?![a-z])|(?<![a-z_])(?:harmony|scanorama|scvi)(?![a-z_])",
     re.I)
 EVALUATE = re.compile(r"评估|计算|算一下|有多强|多大|效果|好不好|怎么样|如何|有没有用|成功|有效|你觉得|lisi|kbet|scib|"
@@ -100,6 +100,23 @@ EXPLAIN = re.compile(
     r"differen|differ\b|compare|comparison|versus|\bvs\.?\b|which (?:one|method|is better)|pros and cons|"
     r"what(?:'s| is| are| does)|explain|how does|how do|tell me about")
 METHOD_NAMES = re.compile(r"(?<![a-z_])(?:harmony|scanorama|scvi)(?![a-z_])|三种方法|这几种方法|这几个方法|these (?:three )?methods")
+
+
+ALL_METHODS = re.compile(
+    r"三种(?:方法)?都|三个(?:方法)?都|都试|都跑|全部(?:方法|三种)|所有(?:的)?方法|每种(?:方法)?都|一起试|"
+    r"(?<![a-z])(?:all\s+(?:three|3|of\s+them|the\s+(?:three\s+)?methods|methods)|each\s+(?:of\s+the\s+)?methods?|"
+    r"every\s+method|try\s+them\s+all|both|all\s+of\s+these)(?![a-z])", re.I)
+
+
+def wants_all_methods(text):
+    """「三种都试一下」"can I try all three methods?": Harmony, then Scanorama, then scVI on the same file."""
+    return bool(ALL_METHODS.search(normalized(text)))
+
+
+def chain_after(plan):
+    """The methods still to run after this plan's, in the usual order."""
+    current = method_of(plan["harmony"])
+    return [m for m in METHODS if m != current]
 
 
 def explains_methods(text):
@@ -376,6 +393,9 @@ def question(plan):
     lines.append(T("结果另存为新文件：") + "；".join(
         ([T("新增 obsm {0}", "、".join(added))] if added else []) +
         ([T("{0} 换成这次的结果", "、".join(replaced))] if replaced else [])) + T("；原文件不变。"))
+    if plan.get("chain"):
+        lines.append(T("· 之后依次：{0}。每个算完都在上一个的结果文件上接着算、再确认一次参数，几种结果最后在同一个文件里，可以说「评估批次效应」一起比较。",
+                       "、".join(METHODS[m]["label"] for m in plan["chain"])))
     lines += plan.get("notes") or []      # filled by zmap_harmony.notes for the current batch column
     example = {"harmony": "「theta 1」", "scanorama": "「alpha 0.2」", "scvi": "「n_latent 20」"}[method]
     lines.append(T("回复「确认」开始；要改就直接写，例如{0}「批次用 condition」「不算 umap」；回复「取消」放弃。", example))

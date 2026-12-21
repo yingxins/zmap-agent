@@ -28,8 +28,9 @@ What it can do with an uploaded `.h5ad`:
   next?" are answered from the computed evidence; the local model's judgement must only quote numbers that appear
   in that evidence.
 
-Original files are never modified: every result is a new file, and computed results are only kept when you say
-"save". Uploaded files can be deleted from the list with ×.
+Computed results wait for your answer: "save" keeps them as a new file, "save into the original" writes them into
+the file you started from (its previous version is kept in `uploads/.replaced/` for a week), "don't save" drops
+them. Nothing is written into an uploaded file unless you say so. Uploaded files can be deleted from the list with ×.
 
 ## Requirements
 
@@ -119,6 +120,8 @@ values run every combination (up to 9) and are shown side by side. Keys carry th
   `X_scanorama_knn20_sigma15_alpha0p1`, `X_scVI_latent30_layers2`, each with its UMAP), so several rounds and
   methods sit side by side in one file and can be evaluated together. The reply shows the UMAP before and after, a quick kNN batch-mixing / cell-type-purity check,
   and warnings when the batch column coincides with a platform or a biological condition.
+- **All three**: "try all three methods" runs Harmony, then Scanorama, then scVI, each on the previous result file
+  after you confirm its settings, so the three corrections end up in one file for a joint evaluation.
 - **Next steps**: after an evaluation, "what should I do next?" says which parameter of the method to change for the
   next round, or which other method to compare (or that it is over-corrected, or done).
 

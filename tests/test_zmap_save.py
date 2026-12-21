@@ -24,6 +24,9 @@ class AnswerTests(unittest.TestCase):
             self.assertEqual(save_answer(text), "yes", text)
         for text in ("不保存", "不用保存", "丢掉", "don't save", "discard it", "no, don't save it"):
             self.assertEqual(save_answer(text), "no", text)
+        for text in ("保存到原文件", "Can you save in current dataset instead of creating a new h5ad?",
+                     "save it into the original file", "overwrite the original"):
+            self.assertEqual(save_answer(text), "into", text)
         for text in ("效果好吗", "保存的文件在哪", "评估批次效应"):
             self.assertIsNone(save_answer(text), text)
 
@@ -48,6 +51,18 @@ class FolderTests(unittest.TestCase):
         self.assertEqual([d["upload_id"] for d in uploads.list_saved_datasets(self.root)], [upload_id])
         with self.assertRaises(uploads.UploadError):
             uploads.keep_pending(self.root, upload_id)
+
+    def test_replace_original(self):
+        original = "cd" * 16
+        (self.root / original).mkdir()
+        (self.root / original / "orig.h5ad").write_bytes(b"old")
+        result = self.make(pending=True)
+        path, kept = uploads.replace_original(self.root, result, original)
+        self.assertEqual(path, self.root / original / "orig.h5ad")
+        self.assertEqual(path.read_bytes(), b"x")                  # the result, under the original's name
+        self.assertEqual(kept.read_bytes(), b"old")                # the previous version kept aside
+        self.assertFalse((self.root / uploads.PENDING / result).exists())
+        self.assertEqual([d["upload_id"] for d in uploads.list_saved_datasets(self.root)], [original])
 
     def test_drop_and_delete(self):
         upload_id = self.make(pending=True)

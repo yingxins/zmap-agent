@@ -97,8 +97,10 @@ def label_column_answer(value, text):
 def _harmony(value, text):
     import copy
 
-    from zmap_harmony import NotHarmony, answer
+    from zmap_harmony import NotHarmony, answer, wants_all_methods
 
+    if wants_all_methods(text):
+        return True                      # 「三种都试」 while one method's settings are open
     try:
         return answer(copy.deepcopy(value[1]), text)[0] in ("confirm", "cancel", "changed")
     except NotHarmony:
