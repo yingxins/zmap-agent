@@ -105,6 +105,22 @@ def _harmony(value, text):
         return True                      # a wrong value is still an answer to the question (it is explained)
 
 
+def _differential(value, text):
+    import copy
+
+    from zmap_differential import NotDifferential, update
+    from zmap_harmony import CANCEL, CONFIRM
+    from zmap_lexicon import normalized
+
+    lower = normalized(text)
+    if CONFIRM.search(lower) or CANCEL.search(lower):
+        return True
+    try:
+        return bool(update(copy.deepcopy(value[1]), text))
+    except NotDifferential:
+        return True
+
+
 def _save(value, text):
     from zmap_dialog import save_answer
 
@@ -146,6 +162,7 @@ QUESTIONS = (
     Question("pending_plot", _plot),
     Question("pending_params", _params),
     Question("pending_harmony", _harmony),
+    Question("pending_differential", _differential),
     Question("pending_save", _save, blocking=False),
     Question("pending_intent", _intent),
     Question("pending_which", _which, remembered=False),

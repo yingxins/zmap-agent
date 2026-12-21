@@ -447,8 +447,8 @@ const ZmapPlots = (() => {
   function volcano(Plotly, host, caption, chart) {
     const fc = decodeArray(chart.log2fc, Float32Array);
     const q = decodeArray(chart.neglog10_fdr, Float32Array);
-    const pa = decodeArray(chart.pct_a, Float32Array);
-    const pb = decodeArray(chart.pct_b, Float32Array);
+    const pa = chart.pct_a ? decodeArray(chart.pct_a, Float32Array) : null;     // pseudobulk tables have no detection rates
+    const pb = chart.pct_b ? decodeArray(chart.pct_b, Float32Array) : null;
     const cutoffY = -Math.log10(chart.fdr_cutoff);
     const yCap = Math.min(300, Math.max(cutoffY * 2, ...Array.from(q).filter(Number.isFinite)));
     const groups = {up: [], down: [], none: []};
@@ -456,10 +456,11 @@ const ZmapPlots = (() => {
       const significant = q[i] > cutoffY && Math.abs(fc[i]) >= chart.log2fc_cutoff;
       groups[significant ? (fc[i] > 0 ? 'up' : 'down') : 'none'].push(i);
     }
-    const hover = `%{text}<br>log2FC %{x:.2f}<br>-log10 FDR %{y:.1f}<br>${chart.a} %{customdata[0]:.0%} · ${chart.b} %{customdata[1]:.0%}<extra></extra>`;
+    const hover = pa ? `%{text}<br>log2FC %{x:.2f}<br>-log10 FDR %{y:.1f}<br>${chart.a} %{customdata[0]:.0%} · ${chart.b} %{customdata[1]:.0%}<extra></extra>`
+      : '%{text}<br>log2FC %{x:.2f}<br>-log10 FDR %{y:.1f}<extra></extra>';
     const trace = (indices, name, color, size) => ({type: 'scattergl', mode: 'markers', name,
       x: indices.map(i => fc[i]), y: indices.map(i => Math.min(q[i], yCap)), text: indices.map(i => chart.genes[i]),
-      customdata: indices.map(i => [pa[i], pb[i]]), hovertemplate: hover,
+      customdata: pa ? indices.map(i => [pa[i], pb[i]]) : undefined, hovertemplate: hover,
       marker: {color, size, opacity: indices.length > 5000 ? 0.55 : 0.8}});
     const label = indices => indices.sort((i, j) => q[j] - q[i]).slice(0, 8);
     const annotations = [...label([...groups.up]), ...label([...groups.down])].map(i => ({
@@ -481,6 +482,48 @@ const ZmapPlots = (() => {
       trace(groups.down, t('{0} 中较低（{1}）', chart.a, groups.down.length.toLocaleString()), '#2f6fb3', 6),
       trace(groups.up, t('{0} 中较高（{1}）', chart.a, groups.up.length.toLocaleString()), '#c2410c', 6)],
       size, config);
+  }
+
+  /* Differential abundance. bars: one bar per cell type (log2 change of its share; dark = FDR < 0.05 or credible).
+     nhoods: Milo neighbourhoods as points, one row per cell type, x = log2FC, dark = spatial FDR < 0.1. */
+  function abundance(Plotly, host, caption, chart) {
+    const rows = chart.rows.filter(row => row.log2fc !== null && row.log2fc !== undefined && Number.isFinite(row.log2fc));
+    const strong = row => (row.credible !== undefined ? row.credible
+      : row.spatial_fdr !== undefined ? row.spatial_fdr !== null && row.spatial_fdr < 0.1 : row.fdr !== null && row.fdr < 0.05);
+    const color = row => (strong(row) ? (row.log2fc > 0 ? '#c2410c' : '#2f6fb3') : '#b9c6cb');
+    const detail = row => (row.fdr !== undefined && row.fdr !== null ? `FDR ${Number(row.fdr).toPrecision(2)}`
+      : row.inclusion !== undefined && row.inclusion !== null ? t('纳入概率 {0}', Number(row.inclusion).toFixed(2))
+      : row.spatial_fdr !== undefined && row.spatial_fdr !== null ? t('空间 FDR {0}', Number(row.spatial_fdr).toPrecision(2)) : '');
+    const share = row => (row.reference !== undefined ? `<br>${chart.b} ${(row.reference * 100).toFixed(1)}% → ${chart.a} ${(row.test * 100).toFixed(1)}%` : '');
+    let size;
+    let traces;
+    if (chart.mode === 'nhoods') {
+      const types = [...new Set(rows.map(row => row.cell_type))];
+      const mean = type => {
+        const values = rows.filter(row => row.cell_type === type).map(row => row.log2fc);
+        return values.reduce((a, b) => a + b, 0) / values.length;
+      };
+      types.sort((a, b) => mean(a) - mean(b));
+      traces = [{type: 'scatter', mode: 'markers', x: rows.map(row => row.log2fc), y: rows.map(row => row.cell_type),
+        text: rows.map(row => `${row.cell_type}<br>log2FC ${row.log2fc.toFixed(2)}<br>${detail(row)}`),
+        hovertemplate: '%{text}<extra></extra>', showlegend: false,
+        marker: {color: rows.map(color), size: rows.map(row => (strong(row) ? 9 : 7)), opacity: 0.75}}];
+      size = layout(Math.max(320, 22 * types.length + 110));
+      size.yaxis = {...size.yaxis, categoryorder: 'array', categoryarray: types, automargin: true};
+      caption.textContent = t('每个点是一个邻域；深色为空间 FDR < 0.1（橙色变多，蓝色变少）。');
+    } else {
+      const sorted = [...rows].sort((a, b) => a.log2fc - b.log2fc);
+      traces = [{type: 'bar', orientation: 'h', x: sorted.map(row => row.log2fc), y: sorted.map(row => row.cell_type),
+        text: sorted.map(row => `${row.cell_type}<br>log2 ${t('倍数变化')} ${row.log2fc.toFixed(2)}${share(row)}<br>${detail(row)}`),
+        hovertemplate: '%{text}<extra></extra>', textposition: 'none', showlegend: false,
+        marker: {color: sorted.map(color)}}];
+      size = layout(Math.max(320, 22 * sorted.length + 110));
+      size.yaxis = {...size.yaxis, automargin: true};
+      caption.textContent = chart.reading || '';
+    }
+    size.xaxis = {...size.xaxis, title: {text: t('log2 倍数变化（{0} / {1}）', chart.a, chart.b)}, zeroline: true};
+    size.shapes = [{type: 'line', yref: 'paper', y0: 0, y1: 1, x0: 0, x1: 0, line: {color: muted, width: 1}}];
+    return Plotly.react(host, traces, size, config);
   }
 
   /* ZMAP markers: share of cells expressing each gene inside the type (dot) and outside it (grey), joined by a line.
@@ -1027,6 +1070,7 @@ const ZmapPlots = (() => {
       else if (chart.kind === 'groups') await grouped(Plotly, host, caption, chart);
       else if (chart.kind === 'distribution') await distribution(Plotly, host, controls, caption, chart, {applyFilter});
       else if (chart.kind === 'volcano') await volcano(Plotly, host, caption, chart);
+      else if (chart.kind === 'abundance') await abundance(Plotly, host, caption, chart);
       else if (chart.kind === 'comparison') await comparison(Plotly, host, caption, chart);
       else if (chart.kind === 'projection') await projection(Plotly, host, controls, caption, chart);
       else if (chart.kind === 'score_compare') await scoreCompare(Plotly, host, caption, chart);

@@ -117,7 +117,8 @@ def follow_up(topic, text, following=False):
     return None
 
 
-ACTION = re.compile(r"画|绘|着色|上色|表达|多少|几个|最大|最小|最高|最低|平均|中位|极值|范围|总和|"
+ACTION = re.compile(r"画|绘|着色|上色|表达|多少|几个|最大|最小|最高|最低|平均|中位|极值|范围|总和|差异丰度|"
+                    r"用\s*[\w-]+\s*(?:来|再)?(?:做|算|跑|比较|看)|(?<![a-z])run(?![a-z])|"
                     r"(?<![a-z])(?:plot|draw|show|colou?r(?:ed)?|expression|expressed|how\s+many|max(?:imum)?|min(?:imum)?|"
                     r"(?:the\s+)?mean\s+(?:of|value|expression|counts?)|the\s+mean|median|average|extreme|range|sum|count|compare)(?![a-z])",
                     re.I)
@@ -303,7 +304,8 @@ def term_names(topic):
 # the tool card each topic comes from: the model asking to run it again about its own topic means a follow-up
 TOPIC_CARD = {"batch_plan": "batch_effect", "batch_result": "batch_effect", "distribution": "distribution",
               "doublets": "doublets", "annotation": "annotate_zmap", "embedding": "plot_embedding",
-              "harmony": "batch_correction"}
+              "harmony": "batch_correction", "differential": "differential_expression",
+              "abundance": "differential_abundance"}
 
 
 def answer_about(topic, about, term="", question=""):
@@ -373,3 +375,46 @@ def harmony(run, name, keys, turn):
     reading = (T("{0} 只校正了嵌入（{1}）和由它画的 UMAP；表达矩阵没变，差异表达和 marker 仍在原始数据上算。", label, corrected),)
     return Topic("harmony", T("{0} 去批次（{1}）", label, name), params, terms, reading, steps, turn)
 
+
+
+def differential(plan, data, name, turn):
+    """A differential expression (pseudobulk) or abundance result: settings, words, how to read it."""
+    from zmap_differential import LABELS
+
+    method = plan["method"]
+    reference, test = plan["groups"]
+    params = ((T("方法"), LABELS.get(method, method), ""), (T("条件列"), f"obs.{plan['condition_key']}", ""),
+              (T("比较"), T("{0} 相对 {1}（参照）", test, reference), ""),
+              (T("样本列"), f"obs.{plan['sample_key']}", T("每个样本是一个生物学重复")))
+    if plan.get("celltype_key"):
+        params += ((T("细胞类型列"), f"obs.{plan['celltype_key']}", ""),)
+    used = {"pydeseq2": ("min_cells",), "edger": ("min_cells",), "milo": ("k", "prop"), "sccoda": ("num_samples", "fdr")}
+    params += tuple((key, f"{plan[key]:g}" if isinstance(plan[key], float) else str(plan[key]), "")
+                    for key in used.get(method, ()) if key in plan)
+    terms = (
+        (r"pseudo\s*-?bulk|伪\s*bulk|伪批量", T("pseudobulk：把同一个样本、同一种细胞类型的细胞计数加起来当作一个“样本”，再用 bulk RNA-seq 的方法比较。"
+                                             "这样重复单位是样本而不是细胞，p 值不会因为细胞多而虚低。")),
+        (r"deseq", T("DESeq2（PyDESeq2）：负二项广义线性模型，按样本估计离散度并向趋势收缩，用 Wald 检验；log2FC 是 {0} 相对 {1}。", test, reference)),
+        (r"edger|ql|quasi", T("edgeR QL：负二项模型加准似然 F 检验（glmQLFit/glmQLFTest），对样本少时的离散度估计更保守；先用 filterByExpr 去掉低表达基因。")),
+        (r"wilcoxon|秩和", T("Wilcoxon：把每个细胞当独立样本的秩和检验，适合快速找 marker；比较条件时会因为同一样本的细胞相关而让 p 值过小，有重复时应优先用 pseudobulk。")),
+        (r"propeller", T("propeller：先算每个样本里各细胞类型的比例，做反正弦平方根变换，再用 limma 的经验贝叶斯 t 检验比较两组；FDR 用 BH 校正。")),
+        (r"milo|邻域|neighbou?rhood|nhood", T("Milo：在 kNN 图上取许多有重叠的细胞邻域，统计每个邻域里各样本的细胞数，用负二项模型检验丰度变化；"
+                                               "能发现细胞类型内部的局部变化。spatial FDR 是考虑邻域重叠后的 FDR。")),
+        (r"sccoda|inclusion|包含概率|参照类型|reference", T("scCODA：贝叶斯组成模型，把各类型的细胞数一起建模（总数固定，一个变多别的看起来就变少），"
+                                                           "需要一个参照类型当作不变的基准；inclusion probability 高、效应不为 0 才算“可信变化”。")),
+        (r"fdr|padj|校正", T("FDR（BH 校正后的 p 值）：在所有被检验的基因或细胞类型里控制假阳性的比例；这里以 0.05 为界（scCODA 用它自己的 FDR 设置）。")),
+        (r"log2\s*fc|fold|倍数", T("log2FC：{0} 相对 {1} 的对数倍数变化；1 表示约 2 倍，负数表示在 {0} 中更低。", test, reference)),
+    )
+    if method in ("pydeseq2", "edger"):
+        reading = (T("每种细胞类型单独比较；样本太少或细胞太少（每样本少于 min_cells）的类型会被跳过。"),
+                   T("差异基因多的类型不一定变化最大：细胞多、样本多的类型检验力更高。"))
+        steps = (T("在火山图里切换细胞类型，看上调和下调的基因。"),
+                 T("把感兴趣的基因画到 UMAP 上，确认表达确实集中在这种类型。"),
+                 T("换另一种方法（PyDESeq2 和 edgeR）再做一次，两者都显著的基因更可靠。"))
+    else:
+        reading = (T("比例变化是相对的：一种类型变多，其他类型的比例就会被动变小。"),
+                   T("样本数少时检验力有限；没有显著结果不等于没有变化。"))
+        steps = (T("用另一种丰度方法交叉验证（propeller、Milo、scCODA）。"),
+                 T("对比例变化的类型做 pseudobulk 差异表达，看它们的状态是否也变了。"))
+    return Topic("differential" if method in ("pydeseq2", "edger", "wilcoxon") else "abundance", T("{0}：{1} 相对 {2}（{3}）", LABELS.get(method, method), test, reference, name),
+                 params, terms, reading, steps, turn)

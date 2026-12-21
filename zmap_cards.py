@@ -77,6 +77,22 @@ CARDS = (
              "differential expression of RA vs WT", "which genes differ between the two groups", "find marker genes per cluster",
              "what is upregulated in the treated cells", "run a DE test", "compare gene expression between conditions",
              "markers for each cell type", "genes enriched in one group versus the other")),
+    Card("pseudobulk_de", "pseudobulk 差异表达（PyDESeq2 / edgeR）", "有生物学重复时，按样本×细胞类型把计数加起来，在 C4 上用 PyDESeq2 或 edgeR 比较两组条件；先确认条件、样本和细胞类型列。",
+         "用 DESeq2 做 RA 和 WT 的差异表达", "pseudobulk DE of RA vs WT with edgeR", title_en="Pseudobulk differential expression (PyDESeq2 / edgeR)",
+         summary_en="With biological replicates, sum counts per sample and cell type and compare two conditions on C4 with PyDESeq2 or edgeR, after confirming the condition, sample and cell-type columns.",
+         cue="pseudobulk 差异表达", cue_en="pseudobulk differential expression", action="differential", upload=True, c4=True, examples=(
+             "用 DESeq2 做 RA 和 WT 的差异表达", "pseudobulk 差异表达", "用 edgeR 比较两个条件", "按样本做 pseudobulk 比较 RA 和 WT",
+             "每种细胞类型分别做 DESeq2", "用 pydeseq2 找差异基因",
+             "pseudobulk DE of RA vs WT with edgeR", "run deseq2 between conditions", "pseudobulk differential expression per cell type",
+             "use edgeR for the condition comparison")),
+    Card("differential_abundance", "差异丰度（propeller / Milo / scCODA）", "比较两组条件里各细胞类型的比例变化：propeller 在本机算，Milo 和 scCODA 在 C4 上算；先确认条件、样本和细胞类型列。",
+         "RA 和 WT 的细胞比例有没有变化", "differential abundance between RA and WT", title_en="Differential abundance (propeller / Milo / scCODA)",
+         summary_en="Compare cell-type proportions between two conditions: propeller runs locally, Milo and scCODA on C4, after confirming the condition, sample and cell-type columns.",
+         cue="差异丰度", cue_en="differential abundance", action="differential", upload=True, examples=(
+             "RA 和 WT 的细胞比例有没有变化", "做一下差异丰度分析", "哪些细胞类型变多了", "用 milo 做差异丰度", "用 scCODA 看组成变化",
+             "细胞组成有没有变化", "用 propeller 比较细胞比例",
+             "differential abundance between RA and WT", "how do cell type proportions change", "run milo",
+             "compositional analysis with sccoda", "which cell types change in abundance")),
     Card("compare_reference", "和 ZMAP 对比", "把某个基因在上传数据和 ZMAP 里按细胞类型的表达并排比较。",
          "把我的数据和 ZMAP 里 cdx4 的分布对比一下", "compare cdx4 between my data and ZMAP", title_en='Compare with ZMAP', summary_en="Show a gene's expression by cell type in your data and in ZMAP side by side.", cue='和 ZMAP 对比', cue_en='compare with ZMAP', action="compare_reference", examples=(
              "把我的数据和 ZMAP 里 cdx4 的分布对比一下", "我的数据和参考图谱里这个基因的表达一致吗", "和 ZMAP 对比一下表达",
@@ -183,7 +199,8 @@ STEPS = {
     "plot_embedding": "embedding|upload_analysis", "differential_expression": "upload_analysis",
     "compare_reference": "upload_analysis", "distribution": "router", "pca_permutation": "upload_analysis",
     "annotation_threshold": "upload_analysis", "gene_panels": "upload_analysis", "celltype_crosstab": "upload_analysis",
-    "batch_effect": "batch", "batch_correction": "harmony", "zmap_markers": "markers", "help": "help", "zmap_expression": "router",
+    "batch_effect": "batch", "batch_correction": "harmony", "pseudobulk_de": "differential",
+    "differential_abundance": "differential", "zmap_markers": "markers", "help": "help", "zmap_expression": "router",
     "chitchat": "thanks", "metadata": "router|file_lookup",
 }
 FIXTURES = {"annotation_threshold": "annotated", "celltype_crosstab": "annotated", "gene_panels": "annotated"}

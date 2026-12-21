@@ -18,11 +18,12 @@ What it can do with an uploaded `.h5ad`:
 - **Plot**: distributions with a draggable threshold (save a filtered copy), UMAP / PCA from `obsm`, gene panels
   side by side with the ZMAP website's UMAP.
 - **Compute locally**: differential expression (Wilcoxon + BH), marker genes, comparison with ZMAP by cell type,
-  PCA permutation tests.
+  PCA permutation tests, differential abundance of cell types (propeller).
 - **Run jobs on the cluster** (each job shows a plan and waits for confirmation before anything is sent):
   ZMAP cell-type / tissue / stage annotation and projection onto the ZMAP UMAP (zmap-tools), doublet detection
   (Scrublet, scDblFinder), recomputing PCA / UMAP (scanpy, parameter grids side by side), batch-effect removal with
-  Harmony, Scanorama or scVI, and batch-effect evaluation with scIB metrics (scib-metrics).
+  Harmony, Scanorama or scVI, batch-effect evaluation with scIB metrics (scib-metrics), pseudobulk differential
+  expression (PyDESeq2, edgeR) and differential abundance (Milo, scCODA).
 - **Explain and follow up**: "what does this metric mean?", "did the batch correction work?", "what should I do
   next?" are answered from the computed evidence; the local model's judgement must only quote numbers that appear
   in that evidence.
@@ -121,6 +122,30 @@ values run every combination (up to 9) and are shown side by side. Keys carry th
 - **Next steps**: after an evaluation, "what should I do next?" says which parameter of the method to change for the
   next round, or which other method to compare (or that it is over-corrected, or done).
 
+### Differential expression and abundance
+
+Both compare two conditions with biological replicates. The plan names the condition column and the two groups
+(the first named is tested against the second; a control-like label such as WT is the reference), the replicate
+column (a column nested in the condition with at least 2 samples per group) and the cell-type column; reply to
+change any of them ("reference RA", "sample column fish_id", "use edgeR", "min_cells 20") and "confirm" to run.
+
+- **Pseudobulk DE** ("pseudobulk DE of RA vs WT", "用 DESeq2 做 RA 和 WT 的差异表达"): raw counts are summed per
+  sample × cell type (samples with fewer than `min_cells` cells are left out, a cell type is tested when both groups
+  keep 2+ samples), then **PyDESeq2** (Wald test) or **edgeR** (filterByExpr, TMM, quasi-likelihood F-test) on the
+  cluster. The reply lists DE genes per cell type, a volcano plot per cell type, and the full table under `exports/`.
+  The cell-level Wilcoxon test ("RA vs WT differential expression") stays available locally, and says when the file
+  has replicates that pseudobulk should use.
+- **Differential abundance** ("do cell-type proportions change between RA and WT"):
+  - **propeller** (local): per-sample proportions, arcsine square root, limma-style empirical-Bayes t-test, BH
+    (p-values match R limma `eBayes`);
+  - **Milo** (pertpy, cluster): neighbourhoods on the kNN graph of the corrected embedding when there is one,
+    negative-binomial test per neighbourhood, spatial FDR;
+  - **scCODA** (pertpy, cluster): Bayesian compositional model with an automatically chosen reference cell type.
+
+The cluster side needs `pydeseq2`, `pertpy[jax]` and `mudata` in the `integrate_python` environment (or
+`diff_python`), and Bioconductor `edgeR` in the R of `doublet_rscript` (or `edger_rscript`); when one is missing the
+reply gives the one-line install command.
+
 ### ZMAP annotation and projection (cluster, zmap-tools)
 
 "annotate my data with ZMAP": the file's sha256 names the job, so the same file is never computed twice. After you
@@ -158,6 +183,7 @@ texts are in `ui_i18n.js`. (Code comments and some docstrings are in Chinese.)
 | `registry_dir` | ZMAP gene and cell-type tables (`registry/derived/…`) |
 | `c4_host`, `c4_dir`, `remote_python` | cluster SSH alias, job folder, Python on the cluster |
 | `zmap_tools_python`, `doublet_rscript`, `scib_python`, `integrate_python` | cluster environments for zmap-tools / scanpy / harmonypy, scDblFinder, scib-metrics, Scanorama / scVI |
+| `diff_python`, `edger_rscript` | optional: other environments for PyDESeq2 / pertpy and for edgeR (default: `integrate_python`, `doublet_rscript`) |
 | `annotate_partition` | SLURM partition ("" = default) |
 | `query_engine`, `router_engine`, `intent_engine` | `first` (default) or `off` for layers 1, 2–3 and 4 |
 | `agent_engine` | `first` (default): the local model dispatches questions and answers freely; `off`: rules only |
@@ -192,6 +218,7 @@ development tool for a setup that has them. See `eval/README.md`.
 | `zmap_metadata.py`, `zmap_h5ad.py`, `zmap_availability.py`, `zmap_crosstab.py` | reading `.h5ad` files |
 | `zmap_embedding.py`, `zmap_harmony.py`, `zmap_assess.py`, `zmap_batch.py` | UMAP / PCA, batch correction (Harmony, Scanorama, scVI), batch assessment, scIB |
 | `zmap_annotate.py`, `zmap_annotate_c4.py`, `zmap_doublets.py`, `zmap_threshold.py` | cluster jobs (local side and cluster side) |
+| `zmap_differential.py` | differential expression (pseudobulk) and abundance: plans, propeller, result replies |
 | `zmap_analysis.py`, `zmap_markers.py`, `zmap_pca_test.py`, `zmap_filter.py`, `zmap_gene_panels.py` | local analyses |
 | `zmap_portal.py`, `query_*.py` | ZMAP website, cluster and P32 queries |
 | `zmap_i18n.py`, `i18n/` | translations |

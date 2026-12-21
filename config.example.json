@@ -14,5 +14,7 @@
   "log": true,
   "model_idle_seconds": 600,
   "integrate_python": "/path/on/cluster/anaconda3/envs/integrate/bin/python",
-  "agent_engine": "first"
+  "agent_engine": "first",
+  "diff_python": "",
+  "edger_rscript": ""
 }

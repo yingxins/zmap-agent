@@ -17,6 +17,8 @@ DEFAULTS = {
     "doublet_rscript": "/path/on/cluster/anaconda3/envs/doublets/bin/Rscript",   # R with scDblFinder
     "scib_python": "/path/on/cluster/anaconda3/envs/scib/bin/python",   # Python with scib-metrics (batch effects)
     "integrate_python": "/path/on/cluster/anaconda3/envs/integrate/bin/python",   # Scanorama and scVI
+    "diff_python": "",                                # PyDESeq2 / pertpy ("" = integrate_python)
+    "edger_rscript": "",                              # R with edgeR ("" = doublet_rscript)
     "annotate_partition": "",                         # SLURM partition for ZMAP annotation ("" = default)
     "query_engine": "first",                          # off | first (the structured query layer answers file questions)
     "agent_engine": "first",                          # off | first: the local model dispatches questions, answers freely

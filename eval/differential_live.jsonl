@@ -1,0 +1,6 @@
+{"id":"live-da-which-up","tags":["differential","upload"],"upload":"haley","text":"RA 处理后哪些细胞类型变多了？","expect":{"route":"ask.differential","contains":["propeller"]}}
+{"id":"live-da-explain","tags":["differential","upload"],"upload":"haley","text":"Milo 和 scCODA 有什么区别？","expect":{"route":"differential_explain"}}
+{"id":"live-de-which","tags":["differential","upload"],"upload":"haley","text":"pseudobulk 和 Wilcoxon 哪个更适合比较 RA 和 WT？","expect":{"route":"differential_explain","contains":["pseudobulk"]}}
+{"id":"live-de-request-en","tags":["differential","upload","english"],"upload":"haley","text":"Can you run a pseudobulk DESeq2 comparison of RA vs WT?","expect":{"route":"ask.differential","contains":["PyDESeq2"]}}
+{"id":"live-da-en","tags":["differential","upload","english"],"upload":"haley","text":"Do cell type proportions differ between RA and WT?","expect":{"route":"ask.differential"}}
+{"id":"live-da-followup","tags":["differential","upload","multiturn"],"upload":"haley","turns":[{"text":"RA 和 WT 的细胞比例有没有变化","expect":{"route":"ask.differential"}},{"text":"确认","expect":{"route":"differential.propeller"}},{"text":"为什么没有显著的？","expect":{"route":["follow_up.*","agent.answer"]}}]}

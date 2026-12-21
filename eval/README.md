@@ -62,6 +62,7 @@ cases are skipped or fail.
 | `exam.jsonl`, `exam2.jsonl` | held-out question sets |
 | `reallog.jsonl` | conversations from real use, with the route each turn should take |
 | `hard.jsonl` | wordings only the local model can read (run with `--live`) |
+| `differential_live.jsonl` | differential expression / abundance requests and questions, with the local model's dispatcher (`--live`) |
 | `intents.jsonl` | 99 wordings for tuning the vector-matching thresholds (`intent_eval.py`) |
 | `--cases cards` | every example sentence on every tool card (`zmap_cards.py`) must be answered by the step the card names |
 

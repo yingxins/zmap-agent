@@ -82,12 +82,15 @@ def install_stubs(stack, recorder):
 
     def call_annotate(args, upload=None, timeout=60):
         layer = args[args.index("--count-layer") + 1] if "--count-layer" in args else None
-        workflow = "project" if "--projection" in args else ("doublets" if "doublets" in args else
+        workflow = "project" if "--projection" in args else ("differential" if "differential" in args else
+                                                             "doublets" if "doublets" in args else
                                                              "embedding" if "embedding" in args else
                                                              "batch" if "batch" in args else "annotate")
         extra = {"methods": args[args.index("--methods") + 1]} if "--methods" in args else {}
         if "--batch" in args:
             extra = json.loads(args[args.index("--batch") + 1])
+        if "--differential" in args:
+            extra = {"method": json.loads(args[args.index("--differential") + 1]).get("method")}
         recorder.add("c4", workflow=workflow, args={"step": args[0].lstrip("-"), "count_layer": layer, **extra})
         raise C4Error(f"{STUB} C4 annotate")
 
@@ -150,6 +153,12 @@ def classify(reply, events):
         return "ask.doublets"
     if routing.get("method") == "harmony_question":
         return "ask.harmony"
+    if routing.get("method") == "differential_question":
+        return "ask.differential"
+    if routing.get("method") == "differential_explain":
+        return "differential_explain"
+    if routing.get("method") == "differential":
+        return f"differential.{routing.get('op')}"
     if routing.get("method") == "harmony_explain":
         return "harmony_explain"
     if routing.get("method") == "agent":

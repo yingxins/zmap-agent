@@ -354,7 +354,13 @@ def differential_expression(dataset, file, lexicon, plan):
              "headings": [T("基因"), "log2FC", T("{0} 检出", a_label), T("{0} 检出", b_label), "p", "FDR"], "rows": rows,
              "note": T("按 FDR 排序，上调和下调各列出前 {0} 个；正的 log2FC 表示在 {1} 中更高。", TABLE_ROWS // 2, a_label)}
     chart = _volcano(file, names, result, tested, a_label, b_label, reading)
-    return {"message": f"{lead}\n{summary}{saved}\n{source}", "table": table, "chart": chart,
+    hint = ""
+    if plan["b"] and not plan["filters"]:
+        from zmap_differential import replicates_hint
+
+        hint = replicates_hint(dataset, plan["column"], (a_label, b_label))
+    hint = f"\n{hint}" if hint else ""
+    return {"message": f"{lead}\n{summary}{saved}{hint}\n{source}", "table": table, "chart": chart,
             "routing": {"method": "query", "op": "differential_expression",
                         "query": {"column": plan["column"], "a": a_label, "b": b_label, "filters": plan["filters"],
                                   "matrix": path, "normalisation": kind}},

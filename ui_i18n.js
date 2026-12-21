@@ -131,6 +131,11 @@ const ZmapLang = (() => {
     "不显著": "Not significant",
     "{0} 中较低（{1}）": "Lower in {0} ({1})",
     "{0} 中较高（{1}）": "Higher in {0} ({1})",
+    "纳入概率 {0}": "inclusion probability {0}",
+    "空间 FDR {0}": "spatial FDR {0}",
+    "每个点是一个邻域；深色为空间 FDR < 0.1（橙色变多，蓝色变少）。":
+      "Each point is a neighbourhood; dark = spatial FDR < 0.1 (orange up, blue down).",
+    "倍数变化": "fold change",
     "虚线为 FDR {0} 和 |log2FC| {1}；标出两侧最显著的各 8 个基因。":
       "Dotted lines mark FDR {0} and |log2FC| {1}; the 8 most significant genes on each side are labelled. ",
     "y 轴超过 {0} 的点画在顶部。": "Points above {0} on the y axis are drawn at the top.",
