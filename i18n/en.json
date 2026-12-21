@@ -1394,5 +1394,12 @@
  "没能写进原文件：{0}": "Could not write into the original file: {0}",
  "没能接着准备 {0}：{1}": "Could not prepare {0} next: {1}",
  "第 1 步 normalize 是后面几步的前提，不能跳过。": "Step 1 (normalize) is needed by the later steps and cannot be skipped.",
- "结果已另存为 {0}。想直接写进原来的 {1}、不另建新文件，可以说「保存到原文件」。": "The result is saved as {0}. To write it into the original {1} instead of a new file, say \"save into the original\"."
+ "结果已另存为 {0}。想直接写进原来的 {1}、不另建新文件，可以说「保存到原文件」。": "The result is saved as {0}. To write it into the original {1} instead of a new file, say \"save into the original\".",
+ "这次对话还没有需要长期记住的内容（最近几轮问答本来就在上下文里）。": "Nothing in this conversation needs keeping long-term yet (the last few turns are in context anyway).",
+ "这次对话里，除了最近几轮，我还记得：": "Beyond the last few turns, this conversation has:",
+ "· 用过的文件：{0}": "· Files used: {0}",
+ "· 第 {0} 轮的结果：{1}": "· Result from turn {0}: {1}",
+ "· 更早的问题：{0}": "· Earlier questions: {0}",
+ "这些只在这次对话里有效，不会写进文件；说「忘掉之前的」可以清空。": "This lasts for this conversation only and is not written to any file; say \"forget everything\" to clear it.",
+ "好的，已经忘掉这次对话之前的内容，接下来从头记。": "OK, I have forgotten the earlier part of this conversation and start remembering from here."
 }

@@ -85,6 +85,11 @@ Each step of a conversation is one entry in `zmap_dialog.ASK_STEPS`. Follow-up q
 `zmap_segment.py` (answer to the open question / follow-up / new question), open questions by
 `zmap_questions.py`, and the context of the last result by `zmap_topics.py`.
 
+The model's prompt keeps the last 3 turns and the last result. What lies further back is kept by
+`zmap_ledger.py` without a model (so nothing is made up): the files used, each result with its settings, and the
+older questions, capped at a few hundred tokens and placed after the file description. "what do you remember"
+shows it, "forget everything" clears it; it lasts for the conversation and is not written to any file.
+
 ## Features in more detail
 
 ### Distributions and threshold filtering
@@ -248,6 +253,7 @@ development tool for a setup that has them. See `eval/README.md`.
 | `zmap_metadata.py`, `zmap_h5ad.py`, `zmap_availability.py`, `zmap_crosstab.py` | reading `.h5ad` files |
 | `zmap_embedding.py`, `zmap_harmony.py`, `zmap_assess.py`, `zmap_batch.py` | UMAP / PCA, batch correction (Harmony, Scanorama, scVI), batch assessment, scIB |
 | `zmap_annotate.py`, `zmap_annotate_c4.py`, `zmap_doublets.py`, `zmap_threshold.py` | cluster jobs (local side and cluster side) |
+| `zmap_ledger.py` | the conversation's long-term memory: files, results and their settings, older questions |
 | `zmap_de.py`, `zmap_differential.py` | differential expression (plan, methods, plots) and abundance (propeller, Milo, scCODA) |
 | `zmap_preprocess.py` | preprocessing: raw-count detection, normalize / log1p / HVG / scale, writing the new file |
 | `zmap_analysis.py`, `zmap_markers.py`, `zmap_pca_test.py`, `zmap_filter.py`, `zmap_gene_panels.py` | local analyses |

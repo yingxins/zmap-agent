@@ -118,9 +118,10 @@ def turns_block(recent):
                                        for turn in list(recent)[-TURNS:])
 
 
-def messages(path, topic, recent, task, message, notes=(), lexicon=None, evidence=None, language=None):
-    """``task`` is ROUTE, ANSWER or JUDGE (its rules are in the system part)."""
-    parts = [file_block(path, lexicon), topic_block(topic, evidence), turns_block(recent)]
+def messages(path, topic, recent, task, message, notes=(), lexicon=None, evidence=None, language=None, memory=""):
+    """``task`` is ROUTE, ANSWER or JUDGE (its rules are in the system part). ``memory``: zmap_ledger.block, what
+    the conversation established beyond the last turns (after the file block, which stays cached)."""
+    parts = [file_block(path, lexicon), memory, topic_block(topic, evidence), turns_block(recent)]
     if notes:
         parts.append("Reference notes (accurate, from this app):\n" + "\n".join(f"- {note}" for note in notes))
     parts += [f"Task: {task}" + (f" (write in {language})" if language else ""), f"Message: {message}"]

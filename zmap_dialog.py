@@ -1853,6 +1853,9 @@ class Handler(BaseHTTPRequestHandler):
             if holder is not None:
                 topic.turn = holder.turn_no
                 holder.topic = topic
+                from zmap_ledger import note_topic
+
+                note_topic(holder, topic)            # kept beyond the last turns (zmap_ledger)
         if current() == "en":
             data = english_text(data)
         if asked is not None and asked.get("_tab") is not None and isinstance(data, dict):
@@ -1863,9 +1866,14 @@ class Handler(BaseHTTPRequestHandler):
             tab = asked["_tab"]
             end(self.server.dialog_for(tab), asked.get("_effective", asked.get("_question")), data.get("message", ""))
             if route_hint(data) != "scope" and status == 200:
-                recent = self.server.dialog_for(tab).recent
+                from zmap_ledger import note_dropped, note_file
+
+                holder = self.server.dialog_for(tab)
+                recent = holder.recent
                 recent.append({"question": asked.get("_question"), "route": route_hint(data),
                                "reply": str(data.get("message", ""))[:400]})
+                note_file(holder, asked.get("file"))
+                note_dropped(holder, recent[:-6])        # leaving the recent turns: the question stays in the ledger
                 del recent[:-6]
         content = json.dumps(json_safe(data), ensure_ascii=False, allow_nan=False).encode("utf-8")
         self._replied = True
@@ -3297,7 +3305,9 @@ def step_agent(handler, ask, late=False):
 
     try:
         with zmap_parser.local_decide() as decide:
-            route, value = dispatch(ask.text, path, topic, ask.dialog.recent, decide)
+            from zmap_ledger import block as ledger_block
+
+            route, value = dispatch(ask.text, path, topic, ask.dialog.recent, decide, memory=ledger_block(ask.dialog))
     except Exception:  # noqa: BLE001 — the model is optional: the rules answer as before
         return False
     if getattr(handler, "ask_record", None) is not None:
@@ -3479,6 +3489,22 @@ def scib_install_command():
             f"&& {env / 'bin' / 'pip'} install scib-metrics scanpy \"umap-learn<0.6\"'")
 
 
+def step_ledger(handler, ask):
+    """「你记得什么」 shows the conversation's long-term memory (zmap_ledger); 「忘掉之前的」 clears it."""
+    from zmap_ledger import CLEAR, SHOW, clear, shown
+
+    if SHOW.search(ask.raw):
+        handler.send_json(200, {"message": shown(ask.dialog), "local_metadata": True, "routing": {"method": "ledger"}})
+        return True
+    if CLEAR.search(ask.raw):
+        clear(ask.dialog)
+        ask.dialog.recent.clear()
+        handler.send_json(200, {"message": T("好的，已经忘掉这次对话之前的内容，接下来从头记。"), "local_metadata": True,
+                                "routing": {"method": "ledger"}})
+        return True
+    return False
+
+
 def step_save(handler, ask):
     """「保存 / 不保存」 for a computed file (embedding_reply): only now does it join the list of uploads."""
     from zmap_uploads import UploadError, drop_pending, keep_pending
@@ -3606,6 +3632,7 @@ def step_upload_analysis(handler, ask):
 ASK_STEPS = (
     ("segment", step_segment),
     ("save", step_save),
+    ("ledger", step_ledger),
     ("pending_intent", step_pending_intent),
     ("label_column", step_label_column),
     ("agent", step_agent),

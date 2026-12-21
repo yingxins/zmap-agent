@@ -163,14 +163,14 @@ def clean(answer, context):
     return "\n".join(kept).strip()
 
 
-def dispatch(question, path, topic, recent, decide):
+def dispatch(question, path, topic, recent, decide, memory=""):
     """("tool", tool) | ("answer", (text, from_notes)) | (None, None) when the model gives nothing usable.
 
     Two calls with the same beginning (zmap_prompt): a short routing decision, then — only for an answer — the
     answer itself, which reuses the cached beginning of the first."""
     from zmap_prompt import messages
 
-    route = call(decide, messages(path, topic, recent, "ROUTE", question), ROUTE_SCHEMA, 40)
+    route = call(decide, messages(path, topic, recent, "ROUTE", question, memory=memory), ROUTE_SCHEMA, 40)
     if not isinstance(route, dict):
         return None, None
     if route.get("route") == "tool":
@@ -179,7 +179,7 @@ def dispatch(question, path, topic, recent, decide):
         return None, None
     lang = "Chinese (简体中文)" if language() == "zh" else "English"
     notes = notes_for(question)
-    asked = messages(path, topic, recent, "ANSWER", question, notes=notes, language=lang)
+    asked = messages(path, topic, recent, "ANSWER", question, notes=notes, language=lang, memory=memory)
     out = call(decide, asked, ANSWER_SCHEMA, 520)
     text = clean((out or {}).get("answer") if isinstance(out, dict) else "", asked[1]["content"])
     return ("answer", (text, bool(notes))) if text else (None, None)
