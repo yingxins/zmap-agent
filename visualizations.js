@@ -158,12 +158,18 @@ const ZmapPlots = (() => {
       caption.before(heading, div);
       const summary = element('p', '', 'zmap-plot-linked zmap-plot-meta');
       caption.before(summary);
-      const size2 = layout(420);
+      // The same picture as 「投影到 ZMAP UMAP」: the ZMAP reference in light grey behind, your cells on top.
+      const ref = chart.linked.background;
+      const background = ref ? {type: 'scattergl', mode: 'markers', name: t('ZMAP 参考'),
+        x: decodeArray(ref.x, Float32Array), y: decodeArray(ref.y, Float32Array),
+        marker: {color: '#d5dde0', size: 2.5}, hoverinfo: 'text', showlegend: true,
+        text: Array.from(decodeArray(ref.codes, Int16Array), code => (code >= 0 ? ref.names[code] : ''))} : null;
+      const size2 = layout(ref ? 560 : 420);
       size2.margin = {l: 10, r: 10, t: 10, b: 10};
-      size2.xaxis = {visible: false};
-      size2.yaxis = {visible: false, scaleanchor: 'x', scaleratio: 1};
+      size2.xaxis = {visible: false, scaleanchor: 'y'};
+      size2.yaxis = {visible: false};
       size2.showlegend = true;
-      size2.legend = {font: {size: 10}, itemsizing: 'constant'};
+      size2.legend = {font: {size: 11}, itemsizing: 'constant'};
       size2.dragmode = 'pan';
       let pending = null;
       linked = {
@@ -182,11 +188,16 @@ const ZmapPlots = (() => {
               byLabel.get(code).x.push(lx[i]); byLabel.get(code).y.push(ly[i]);
               kept.set(names[code], (kept.get(names[code]) || 0) + 1);
             }
-            const traces = [{type: 'scattergl', mode: 'markers', name: t('低于阈值'), x: grey.x, y: grey.y,
-                             marker: {color: '#d0d6d8', size: 4}, hoverinfo: 'skip'}];
+            // below the threshold: darker than the reference, so they stay visible on top of it
+            const traces = [...(background ? [background] : []),
+              {type: 'scattergl', mode: 'markers', name: t('低于阈值（{0}）', grey.x.length.toLocaleString()), x: grey.x, y: grey.y,
+               marker: {color: background ? '#7f9197' : '#d0d6d8', size: background ? 4 : 4}, hoverinfo: 'skip'}];
             [...byLabel.keys()].sort((a, b) => byLabel.get(b).x.length - byLabel.get(a).x.length).forEach(code => {
-              traces.push({type: 'scattergl', mode: 'markers', name: names[code], x: byLabel.get(code).x, y: byLabel.get(code).y,
-                           marker: {color: labelColour(names[code], code), size: 5}, hovertemplate: names[code] + '<extra></extra>'});
+              const n = byLabel.get(code).x.length;
+              traces.push({type: 'scattergl', mode: 'markers', name: `${names[code]} (${n.toLocaleString()})`,
+                           x: byLabel.get(code).x, y: byLabel.get(code).y,
+                           marker: {color: labelColour(names[code], code), size: 5, opacity: 0.9},
+                           hovertemplate: names[code] + '<extra></extra>'});
             });
             const top = [...kept.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5)
               .map(([name, n]) => `${name} ${n.toLocaleString()}`).join(' · ');

@@ -192,3 +192,29 @@ class HaleyDETests(unittest.TestCase):
             plan = zmap_de.plan_de(HALEY, dataset, "RA 和 WT 的差异表达基因")
             self.assertEqual((plan["method"], plan["sample_key"], plan["groups"]), ("pydeseq2", "sample", ["WT", "RA"]))
             self.assertIsNone(zmap_de.plan_de(HALEY, dataset, "每个 harmony_annot 的 marker 基因"))
+
+
+class ReferenceBackgroundTests(unittest.TestCase):
+    """The ZMAP reference sample of a projection stays with the annotated file for the threshold view."""
+
+    def test_store_and_read(self):
+        import io
+
+        import zmap_threshold as th
+
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        path = work / "x.h5ad"
+        with h5py.File(path, "w") as dataset:
+            dataset.create_group("uns")
+        buffer = io.BytesIO()
+        np.savez(buffer, x=np.arange(5, dtype=np.float32), y=np.ones(5, np.float32), codes=np.zeros(5, np.int16),
+                 names=np.array(["PSM"]))
+        cache, th.CACHE = th.CACHE, work / "cache"
+        self.addCleanup(setattr, th, "CACHE", cache)
+        th.store_background(path, buffer.getvalue(), "annot-" + "0" * 24)
+        with h5py.File(path, "r") as dataset:
+            x, y, codes, names = th.reference_background(dataset)
+        np.testing.assert_array_equal(x, np.arange(5))
+        self.assertEqual(names, ["PSM"])
+        self.assertTrue((work / "cache" / ("annot-" + "0" * 24 + ".npz")).is_file())

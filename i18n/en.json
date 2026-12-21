@@ -1371,5 +1371,6 @@
  "比较处理条件时，同一样本的细胞彼此相关，p 值偏小；有生物学重复时用 pseudobulk 确认。": "When comparing conditions, cells of one sample are correlated and p-values come out too small; with biological replicates, confirm with pseudobulk.",
  "在图上方切换火山图、热图和点图，看差异基因是否在大多数细胞里都变化。": "Switch between the volcano, heatmap and dot plot above the chart to see whether the DE genes change in most cells.",
  "把感兴趣的基因画到 UMAP 上看它在哪里表达。": "Plot the genes of interest on the UMAP to see where they are expressed.",
- "这一步出错了（{0}：{1}），详细信息记在 logs/errors.log。原文件没有改动。": "This step failed ({0}: {1}); the details are in logs/errors.log. The original file is unchanged."
+ "这一步出错了（{0}：{1}），详细信息记在 logs/errors.log。原文件没有改动。": "This step failed ({0}: {1}); the details are in logs/errors.log. The original file is unchanged.",
+ "投影到 ZMAP UMAP：灰色是 ZMAP 参考细胞（抽样 {0:,} 个），彩色是你的细胞，按 {1} 着色": "Projected onto the ZMAP UMAP: grey are ZMAP reference cells ({0:,} sampled), colours are your cells, by {1}"
 }

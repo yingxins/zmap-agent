@@ -1134,6 +1134,14 @@ class Dialog:
             source_labels, source_column = annotation_reference_labels(info["path"])
             lines, table = summarise(rows, source_labels, source_column)
             chart = projection_chart(rows, data, name)
+            if data.get("background_npz_b64"):        # kept with the file: the threshold view draws it too
+                from zmap_threshold import store_background
+
+                try:
+                    store_background(saved_dataset(UPLOADS, upload_id), __import__("base64").b64decode(
+                        data["background_npz_b64"]), run_id)
+                except (OSError, ValueError, KeyError, UploadError):
+                    pass
             types = Counter(row.get("celltype_thr") for row in rows)
             done = info["result"] = {"upload_id": upload_id, "name": name, "lines": lines, "table": table, "columns": columns,
                                      "chart": chart, "unassigned": (types.get("unassigned", 0) + types.get("", 0)) / max(len(rows), 1),
@@ -1363,6 +1371,18 @@ def annotation_threshold_chart(upload_id, name):
         return chart
     except (UploadError, OSError, ValueError, KeyError):
         return None
+
+
+def fetch_reference_background(run_id):
+    """The ZMAP reference sample of an earlier projection, from its C4 run (for files projected before the
+    sample was kept with the file)."""
+    import base64
+
+    if not re.fullmatch(r"annot-[0-9a-f]{24}", run_id or ""):
+        return None
+    data = call_annotate(["--fetch", run_id], timeout=120)
+    encoded = data.get("background_npz_b64")
+    return base64.b64decode(encoded) if encoded else None
 
 
 def projection_chart(rows, data, name):
@@ -3538,6 +3558,9 @@ def background_reply(dialog, run_id=None):
 class DialogServer(ThreadingHTTPServer):
     def __init__(self, port):
         self.session_key = secrets.token_urlsafe(30)
+        import zmap_threshold
+
+        zmap_threshold.FETCH = fetch_reference_background      # the ZMAP reference behind the threshold UMAP
         self.dialog = Dialog()
         self.dialogs = {}
         content = (HERE / "index.html").read_text(encoding="utf-8")

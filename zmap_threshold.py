@@ -7,6 +7,7 @@ The reply states the threshold the job used and how many of the model's genes th
 """
 
 import re
+from pathlib import Path
 
 import numpy as np
 
@@ -38,6 +39,72 @@ def threshold_in(text):
     """「阈值改成 0.9」: a probability named in the question starts the line there."""
     match = re.search(r"(?<![\d.])(0?\.\d+|1(?:\.0+)?)(?![\d.])", normalized(text))
     return float(match.group(1)) if match else None
+
+
+REFERENCE_KEY = "ZMAP_reference_umap"           # uns: the ZMAP reference cells drawn behind a projection
+CACHE = Path(__file__).resolve().parent / "cache" / "zmap_reference"
+FETCH = None        # set by zmap_dialog: run_id → background npz bytes from C4, for files projected earlier
+
+
+def store_background(path, npz_bytes, run_id):
+    """Keep the reference sample of a projection with the annotated file (uns) and in the local cache."""
+    import io
+
+    import h5py
+
+    with np.load(io.BytesIO(npz_bytes), allow_pickle=False) as arrays:
+        x, y, codes, names = arrays["x"], arrays["y"], arrays["codes"], [str(v) for v in arrays["names"]]
+    CACHE.mkdir(parents=True, exist_ok=True)
+    if run_id:
+        (CACHE / f"{run_id}.npz").write_bytes(npz_bytes)
+    with h5py.File(path, "r+") as dataset:
+        uns = dataset.require_group("uns")
+        if "encoding-type" not in uns.attrs:
+            uns.attrs["encoding-type"], uns.attrs["encoding-version"] = "dict", "0.1.0"
+        if REFERENCE_KEY in uns:
+            del uns[REFERENCE_KEY]
+        group = uns.create_group(REFERENCE_KEY)
+        group.attrs["encoding-type"], group.attrs["encoding-version"] = "dict", "0.1.0"
+        for name, values, dtype in (("x", x, np.float32), ("y", y, np.float32), ("codes", codes, np.int16)):
+            node = group.create_dataset(name, data=np.asarray(values, dtype=dtype))
+            node.attrs["encoding-type"], node.attrs["encoding-version"] = "array", "0.2.0"
+        node = group.create_dataset("names", data=np.asarray(names, dtype=object), dtype=h5py.string_dtype())
+        node.attrs["encoding-type"], node.attrs["encoding-version"] = "string-array", "0.2.0"
+
+
+def reference_background(dataset):
+    """(x, y, codes, names) of the ZMAP reference sample for a projected file: from uns, else the local cache by the
+    projection's run id, else fetched once from C4 (FETCH). None when there is none."""
+    import io
+    import json
+
+    uns = dataset.get("uns")
+    if uns is not None and REFERENCE_KEY in uns:
+        group = uns[REFERENCE_KEY]
+        names = [v.decode() if isinstance(v, bytes) else str(v) for v in group["names"][...]]
+        return group["x"][...], group["y"][...], group["codes"][...], names
+    runs = []
+    if uns is not None and "zmap_annotation_history" in uns:
+        for entry in uns["zmap_annotation_history"][...]:
+            try:
+                runs.append(json.loads(entry.decode() if isinstance(entry, bytes) else str(entry)).get("run_id"))
+            except ValueError:
+                continue
+    for run_id in reversed([r for r in runs if r]):
+        cached = CACHE / f"{run_id}.npz"
+        content = cached.read_bytes() if cached.is_file() else None
+        if content is None and FETCH is not None:
+            try:
+                content = FETCH(run_id)
+            except Exception:  # noqa: BLE001 — the plot works without the background
+                content = None
+            if content:
+                CACHE.mkdir(parents=True, exist_ok=True)
+                cached.write_bytes(content)
+        if content:
+            with np.load(io.BytesIO(content), allow_pickle=False) as arrays:
+                return arrays["x"], arrays["y"], arrays["codes"], [str(v) for v in arrays["names"]]
+    return None
 
 
 def _record(dataset):
@@ -94,6 +161,13 @@ def threshold_chart(dataset, file, lexicon):
         chart["linked"] = {"key": key, "x": encode(x, np.float32), "y": encode(y, np.float32),
                            "codes": encode([lookup[str(v)] for v in best], np.int16), "labels": labels,
                            "title": T("obsm.{0}，按 {1} 着色", key, best_column)}
+        background = reference_background(dataset) if key == "X_umap_zmap" else None
+        if background is not None:            # the same picture as 「投影到 ZMAP UMAP」: the reference in grey behind
+            bx, by, codes, names = background
+            chart["linked"]["background"] = {"x": encode(bx, np.float32), "y": encode(by, np.float32),
+                                             "codes": encode(codes, np.int16), "names": names}
+            chart["linked"]["title"] = T("投影到 ZMAP UMAP：灰色是 ZMAP 参考细胞（抽样 {0:,} 个），彩色是你的细胞，按 {1} 着色",
+                                         len(bx), best_column)
     return chart, threshold, probs, record
 
 

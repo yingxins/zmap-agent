@@ -132,6 +132,7 @@ const ZmapLang = (() => {
     "{0} 中较低（{1}）": "Lower in {0} ({1})",
     "{0} 中较高（{1}）": "Higher in {0} ({1})",
     "纳入概率 {0}": "inclusion probability {0}",
+    "低于阈值（{0}）": "Below the threshold ({0})",
     "虚线为 |log2FC| {0}；彩色点为 FDR < {1} 的基因，标出变化最大的几个。":
       "Dotted lines mark |log2FC| {0}; coloured points are genes at FDR < {1}, the largest changes labelled.",
     "{0} · {1}<br>表达比例 {2}<br>平均 {3}": "{0} · {1}<br>expressing {2}<br>mean {3}",
