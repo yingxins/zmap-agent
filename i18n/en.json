@@ -1370,5 +1370,6 @@
  "每个细胞当作一个样本：细胞多时很小的差别也会显著，看 log2FC 和表达比例比只看 FDR 更可靠。": "Every cell counts as a sample: with many cells even tiny differences are significant, so log2FC and the share of expressing cells say more than the FDR alone.",
  "比较处理条件时，同一样本的细胞彼此相关，p 值偏小；有生物学重复时用 pseudobulk 确认。": "When comparing conditions, cells of one sample are correlated and p-values come out too small; with biological replicates, confirm with pseudobulk.",
  "在图上方切换火山图、热图和点图，看差异基因是否在大多数细胞里都变化。": "Switch between the volcano, heatmap and dot plot above the chart to see whether the DE genes change in most cells.",
- "把感兴趣的基因画到 UMAP 上看它在哪里表达。": "Plot the genes of interest on the UMAP to see where they are expressed."
+ "把感兴趣的基因画到 UMAP 上看它在哪里表达。": "Plot the genes of interest on the UMAP to see where they are expressed.",
+ "这一步出错了（{0}：{1}），详细信息记在 logs/errors.log。原文件没有改动。": "This step failed ({0}: {1}); the details are in logs/errors.log. The original file is unchanged."
 }

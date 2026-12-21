@@ -1293,6 +1293,27 @@ def c4_json(argv, input_bytes=None):
     return c4_json_result(ssh_capture(argv, input_bytes))
 
 
+def json_safe(value):
+    """NaN and infinity become null: the browser's JSON parser rejects them, and the page then says the
+    service is not responding."""
+    import math
+
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(v) for v in value]
+    try:
+        import numpy as np
+
+        if isinstance(value, np.generic):
+            return json_safe(value.item())
+    except ImportError:
+        pass
+    return value
+
+
 def c4_message(text):
     """C4 speaks Chinese; the messages the user acts on are rewritten here in the reply language."""
     mark = "[[integrate-env]]"
@@ -1762,7 +1783,8 @@ class Handler(BaseHTTPRequestHandler):
                 recent.append({"question": asked.get("_question"), "route": route_hint(data),
                                "reply": str(data.get("message", ""))[:400]})
                 del recent[:-6]
-        content = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        content = json.dumps(json_safe(data), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        self._replied = True
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(content)))
@@ -1840,6 +1862,30 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def do_POST(self):
+        """Every request gets a JSON answer: an error inside a step is logged (logs/errors.log) and reported,
+        instead of a dropped connection the page can only call 「本机服务没有响应」."""
+        self._replied = False
+        try:
+            self.handle_post()
+        except Exception as exc:  # noqa: BLE001
+            import traceback
+
+            try:
+                LOG_PATH.parent.mkdir(exist_ok=True)
+                with (LOG_PATH.parent / "errors.log").open("a", encoding="utf-8") as stream:
+                    stream.write(time.strftime("%Y-%m-%dT%H:%M:%S ") + self.path + "\n" + traceback.format_exc() + "\n")
+            except OSError:
+                pass
+            if getattr(self, "_replied", False):
+                return
+            self.ask_record = None
+            try:
+                self.send_json(500, {"message": T("这一步出错了（{0}：{1}），详细信息记在 logs/errors.log。原文件没有改动。",
+                                                  type(exc).__name__, str(exc)[:200])})
+            except Exception:  # noqa: BLE001
+                pass
+
+    def handle_post(self):
         key = self.headers.get("X-ZMAP-Session", "")
         origin = self.headers.get("Origin")
         if not self.is_local():
@@ -2265,6 +2311,10 @@ class Handler(BaseHTTPRequestHandler):
         from zmap_analysis import DE_CUE
 
         lower = normalized(text)
+        earlier, dialog.pending_de_request = getattr(dialog, "pending_de_request", None), None
+        if earlier and not (zda.wants_de(text) or zda.wants_da(text) or DE_CUE.search(lower)):
+            text = f"{earlier} {text}"           # 「做差异表达」 → which groups? → 「WT 和 RA」
+            lower = normalized(text)
         if not (zda.wants_de(text) or zda.wants_da(text) or DE_CUE.search(lower)):
             return False
         if not (isinstance(context, dict) and context.get("upload_id")):
@@ -2278,7 +2328,11 @@ class Handler(BaseHTTPRequestHandler):
             with h5py.File(path, "r") as dataset:
                 plan = None
                 if not zda.wants_da(text) or zda.wants_de(text):
-                    plan = zmap_de.plan_de(path, dataset, text)
+                    try:
+                        plan = zmap_de.plan_de(path, dataset, text)
+                    except NotDifferential:
+                        dialog.pending_de_request = text   # the next message may name the groups
+                        raise
                 if plan is None and zda.wants_da(text):
                     plan = zda.plan_for(path, dataset, text, "da")
         except (MetadataInput, NotDifferential, OSError) as exc:
@@ -2750,6 +2804,8 @@ class Handler(BaseHTTPRequestHandler):
             if reply is not None:
                 self.send_json(200, reply)
                 return True
+        elif card.action == "differential_expression" and self.try_differential(tab_id, combined, context):
+            return True                          # two groups: the plan to confirm, as for a direct request
         elif card.action in ("differential_expression", "compare_reference", "pca_permutation", "annotation_threshold",
                              "gene_panels", "celltype_crosstab"):
             reply = self.try_upload_analysis(combined, context, None)

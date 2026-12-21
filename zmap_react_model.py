@@ -34,7 +34,7 @@ def request_json(port, key, route, timeout, payload=None):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
         connection.request("POST" if body else "GET", route, body=body, headers=headers)
         response = connection.getresponse()
-        content = response.read(131_072)
+        content = response.read()            # embeddings of a batch of card texts are larger than 128 KB
         if response.status != 200:
             raise LocalModelError(T("本机模型接口返回 HTTP {0}。", response.status))
         return json.loads(content)

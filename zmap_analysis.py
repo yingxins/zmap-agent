@@ -345,12 +345,12 @@ def differential_expression(dataset, file, lexicon, plan):
                 plan["column"], a_label, result["n_a"], b_label, result["n_b"], scope_text, len(tested), unit_text(kind))
     lead = T("解读：{0}", reading)
     summary = T("FDR < {0} 且 |log2FC| ≥ {1} 的基因：{2} 中上调 {3:,} 个，下调 {4:,} 个。",
-                fdr_cut, fc_cut, a_label, len(up), len(down))
+                fdr_cut, fc_cut, a_label, len(up), len(down)).strip()
     if len(up):
-        summary += T("最显著的上调基因：{0}。", "、".join(names[up[:5]]))
+        summary += "\n· " + T("最显著的上调基因：{0}。", "、".join(names[up[:5]])).strip()
     if len(down):
-        summary += T("最显著的下调基因：{0}。", "、".join(names[down[:5]]))
-    saved = T("完整结果（{0:,} 个基因）已保存到 {1}。", len(tested), _shown_path(csv_path))
+        summary += "\n· " + T("最显著的下调基因：{0}。", "、".join(names[down[:5]])).strip()
+    saved = "\n" + T("完整结果（{0:,} 个基因）已保存到 {1}。", len(tested), _shown_path(csv_path)).strip()
     top = np.concatenate([up[:table_rows // 2], down[:table_rows // 2]])
     if not len(top):
         top = tested[np.argsort(result["p"][tested])[:table_rows]]

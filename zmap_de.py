@@ -59,21 +59,25 @@ def plan_de(path, dataset, text):
     if MARKER_WORDS.search(lower) and not wants_de(text):
         return None                          # 「PSM 有哪些 marker」: marker look-ups run directly
     columns, n_cells = obs_columns(dataset)
-    parsed = None
+    parsed, missing = None, None
     if DE_CUE.search(lower):
         try:
             parsed = parse_de(lower, lexicon_for(path, dataset))
-        except NotAnalysis:
-            if not wants_de(text):
-                return None                  # 「上调了哪些」 with no groups: the rules say what is missing
+        except NotAnalysis as exc:
+            missing = str(exc)               # 「做差异表达」 with no groups: perhaps the file has an obvious condition
         if parsed and parsed["markers"]:
             return None
     if parsed:
         condition, test = parsed["column"], str(parsed["a"][0])
         reference = str(parsed["b"][0]) if parsed["b"] else None
         filters = {c: [str(v) for v in values] for c, values in parsed["filters"].items()}
-    elif wants_de(text):
-        condition, groups, _, _ = choose_columns(columns, text, "de")
+    elif wants_de(text) or missing:
+        try:
+            condition, groups, _, _ = choose_columns(columns, text, "de")
+        except NotDifferential:
+            if missing:
+                raise NotDifferential(missing) from None
+            raise
         reference, test = groups
         filters = {}
     else:
