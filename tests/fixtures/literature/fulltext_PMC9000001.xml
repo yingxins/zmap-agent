@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic JATS full text for offline tests (test fixture, not a real paper). -->
+<article xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:ali="http://www.niso.org/schemas/ali/1.0/">
+  <front><article-meta>
+    <title-group><article-title>Caudal genes in the zebrafish tail bud (test fixture)</article-title></title-group>
+    <permissions><license xlink:href="https://creativecommons.org/licenses/by/4.0/"><license-p>CC BY 4.0</license-p></license></permissions>
+  </article-meta></front>
+  <body>
+    <sec><title>Introduction</title><p>Caudal genes are widely studied in many species and organisms.</p></sec>
+    <sec sec-type="results"><title>Results</title>
+      <sec><title>cdx4 marks the posterior body</title>
+        <p>Whole-mount in situ hybridization showed that cdx4 transcripts are restricted to the tailbud and the posterior neural plate at the 6-somite stage (Fig. 1A).</p>
+        <p>At 24 hpf cdx4 expression persists in the posterior spinal cord progenitors but is absent from the notochord (Fig. 1B).</p>
+        <fig id="fig1"><label>Fig. 1</label><caption><title>cdx4 expression in the tailbud.</title>
+          <p>(A) Whole-mount in situ hybridization for cdx4 at the 6-somite stage; dorsal view of the tailbud. (B) cdx4 at 24 hpf, lateral view.</p></caption>
+          <graphic xlink:href="test.0001.g001"/></fig>
+      </sec>
+    </sec>
+    <sec><title>Discussion</title><p>We discuss cdx4 in the context of Hox regulation across vertebrates.</p></sec>
+  </body>
+  <floats-group>
+    <fig id="fig2"><label>Fig. 2</label><caption><p>Somite boundaries visualised with a myotome marker; no caudal genes shown.</p></caption>
+      <graphic xlink:href="test.0001.g002"/></fig>
+  </floats-group>
+</article>

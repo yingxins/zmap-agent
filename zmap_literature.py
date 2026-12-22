@@ -50,12 +50,14 @@ DEFAULT_SIZE = 100          # the most relevant papers read and listed; the page
 MAX_SIZE = 500
 LIST_FIRST = 20
 MAX_EVIDENCE = 8
-PER_PAPER = 2
+PER_PAPER = 3
 FETCH = None                # tests: FETCH(url) -> bytes instead of the network
 
 
 class LiteratureError(Exception):
-    pass
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
 
 
 WANTS = re.compile(
@@ -415,7 +417,7 @@ def _get(url):
             if exc.code in (429, 500, 502, 503, 504) and attempt == 0:
                 time.sleep(1.5)
                 continue
-            raise LiteratureError(T("文献库返回了错误（HTTP {0}）。", exc.code)) from exc
+            raise LiteratureError(T("文献库返回了错误（HTTP {0}）。", exc.code), exc.code) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             if attempt == 0:
                 time.sleep(1.0)
@@ -555,8 +557,22 @@ def _type_pattern(name):
     return re.compile(r"(?<![a-z])(?:" + "|".join(alternatives) + ")", re.I)
 
 
-def evidence(papers, request):
-    """[{"n", "paper", "text", "score"}]: the abstract sentences that bear on the request, best first."""
+def sources_of(paper, text=None):
+    """[(where, [sentences])]: the abstract, and with the paper's open-access full text its Results paragraphs and
+    each figure legend (「Fig. 3」)."""
+    found = [(T("摘要"), sentences(paper["abstract"]))]
+    if text:
+        found.append(("Results", [s for paragraph in text.get("results") or [] for s in sentences(paragraph)]))
+        for figure in text.get("figures") or []:
+            found.append((figure.get("label") or "Fig.", sentences(figure.get("caption") or "")))
+    return found
+
+
+def evidence(papers, request, texts=None):
+    """[{"n", "paper", "text", "where", "score"}]: the sentences that bear on the request, best first — from the
+    abstracts and, for papers whose full text was read (``texts``: {paper index: fulltext()}), their Results and
+    figure legends."""
+    texts = texts or {}
     genes = [_gene_pattern(g) for g in request["genes"]]
     types = [_type_pattern(name) for _, name in request["types"]]
     conditions = [re.compile(pattern, re.I) for _, label, _, pattern in CONDITIONS if label in request["conditions"]]
@@ -564,34 +580,226 @@ def evidence(papers, request):
     others = [re.compile(re.escape(p), re.I) for p in request["phrases"] + list(request.get("words") or [])]
     scored = []
     for index, paper in enumerate(papers):
-        for position, sentence in enumerate(sentences(paper["abstract"])):
-            gene_hits = sum(bool(p.search(sentence)) for p in genes)
-            if genes and not gene_hits:
-                continue
-            score = 3.0 * gene_hits
-            type_hits = sum(bool(p.search(sentence)) for p in types)
-            if not genes and types and not type_hits:
-                continue
-            score += 2.0 * type_hits + sum(bool(p.search(sentence)) for p in conditions) \
-                + 0.5 * sum(bool(p.search(sentence)) for p in stages) + sum(bool(p.search(sentence)) for p in others)
-            if EXPRESSION.search(sentence):
-                score += 1.0
-            if not genes and not types and not others and not conditions:
-                continue
-            score -= 0.002 * index + 0.001 * position         # the database's own ranking breaks ties
-            scored.append({"paper": index, "text": sentence, "score": round(score, 3)})
+        position = 0
+        for where, found in sources_of(paper, texts.get(index)):
+            for sentence in found:
+                position += 1
+                gene_hits = sum(bool(p.search(sentence)) for p in genes)
+                if genes and not gene_hits:
+                    continue
+                score = 3.0 * gene_hits
+                type_hits = sum(bool(p.search(sentence)) for p in types)
+                if not genes and types and not type_hits:
+                    continue
+                score += 2.0 * type_hits + sum(bool(p.search(sentence)) for p in conditions) \
+                    + 0.5 * sum(bool(p.search(sentence)) for p in stages) + sum(bool(p.search(sentence)) for p in others)
+                if EXPRESSION.search(sentence):
+                    score += 1.0
+                if not genes and not types and not others and not conditions:
+                    continue
+                score -= 0.002 * index + 0.0005 * min(position, 400)     # the database's ranking breaks ties
+                scored.append({"paper": index, "text": sentence, "where": where, "score": round(score, 3)})
     scored.sort(key=lambda e: -e["score"])
-    chosen, per_paper = [], {}
+    chosen, per_paper, seen = [], {}, set()
     for item in scored:
-        if per_paper.get(item["paper"], 0) >= PER_PAPER:
+        key = item["text"].casefold()
+        if per_paper.get(item["paper"], 0) >= PER_PAPER or key in seen:
             continue
+        seen.add(key)
         per_paper[item["paper"]] = per_paper.get(item["paper"], 0) + 1
         chosen.append(item)
-        if len(chosen) >= MAX_EVIDENCE:
+        if len(chosen) >= MAX_EVIDENCE + (2 if texts else 0):
             break
     for n, item in enumerate(chosen, 1):
         item["n"] = n
     return chosen
+
+
+# ───────────────────────────── 3b. open-access full text and figures ─────────────────────────────
+
+FULLTEXT = "https://www.ebi.ac.uk/europepmc/webservices/rest/{0}/fullTextXML"
+FULLTEXT_PAPERS = 8          # the open-access papers, most relevant first, whose full text is read after a search
+XLINK = "{http://www.w3.org/1999/xlink}href"
+ALI = "{http://www.niso.org/schemas/ali/1.0/}license_ref"
+FIGURE_HOSTS = ("europepmc.org", "www.ebi.ac.uk", "www.ncbi.nlm.nih.gov", "pmc.ncbi.nlm.nih.gov")
+FIGURE_CACHE = CACHE / "figures"
+FIGURE_MAX = 12_000_000
+FETCH_IMAGE = None           # tests: FETCH_IMAGE(url) -> (bytes, content type)
+
+
+def parse_jats(raw):
+    """{"results": [paragraph], "figures": [{"id", "label", "caption", "href"}], "license": text} from JATS XML."""
+    root = ElementTree.fromstring(raw)
+
+    def text(node):
+        return clean_text(" ".join(node.itertext())) if node is not None else ""
+
+    in_floats = {id(p) for holder in list(root.iter("fig")) + list(root.iter("table-wrap")) for p in holder.iter("p")}
+    results, seen = [], set()
+    for sec in root.iter("sec"):
+        title = sec.findtext("title") or ""
+        if re.search(r"result", title, re.I) or "result" in (sec.get("sec-type") or "").casefold():
+            for paragraph in sec.iter("p"):
+                if id(paragraph) in in_floats or id(paragraph) in seen:
+                    continue
+                seen.add(id(paragraph))
+                value = text(paragraph)
+                if len(value) > 30:
+                    results.append(value[:4000])
+    figures = []
+    for fig in root.iter("fig"):
+        graphic = fig.find(".//graphic")
+        href = graphic.get(XLINK) if graphic is not None else None
+        figures.append({"id": fig.get("id") or "", "label": clean_text(fig.findtext("label") or ""),
+                        "caption": text(fig.find("caption"))[:4000],
+                        "href": href if href and re.fullmatch(r"[\w.\-]+", href) else None})
+    license_text = ""
+    licence = root.find(".//permissions/license")
+    if licence is not None:
+        ref = licence.find(ALI)
+        words = text(licence)
+        license_text = words if 0 < len(words) <= 80 else (licence.get(XLINK) or (ref.text if ref is not None else "") or words[:200])
+    return {"results": results[:400], "figures": figures[:40], "license": license_text.strip()}
+
+
+def fulltext(paper):
+    """The open-access full text of a paper (parse_jats), cached; None when it has none or it cannot be read."""
+    pmcid = paper.get("pmcid") or ""
+    if not re.fullmatch(r"PMC\d+", pmcid) or not paper.get("open_access"):
+        return None
+
+    def fetch():
+        try:
+            return parse_jats(_get(FULLTEXT.format(pmcid)))
+        except LiteratureError as exc:
+            if exc.code in (404, 410):
+                return {"missing": True}          # remembered: no full text for this one
+            raise
+
+    try:
+        value, _ = _cached(json.dumps(["fulltext", pmcid]), fetch)
+    except (LiteratureError, ElementTree.ParseError, ValueError):
+        return None
+    return None if value.get("missing") else value
+
+
+def read_fulltexts(papers, limit=FULLTEXT_PAPERS):
+    """{paper index: fulltext} for the first ``limit`` open-access papers that have one."""
+    texts = {}
+    for index, paper in enumerate(papers):
+        if len(texts) >= limit:
+            break
+        if paper.get("pmcid") and paper.get("open_access"):
+            text = fulltext(paper)
+            if text:
+                texts[index] = text
+                paper["figures"] = sum(1 for f in text["figures"] if f.get("href"))
+    return texts
+
+
+def figure_candidates(pmcid, href):
+    name = href if re.search(r"\.(?:jpe?g|png|gif)$", href, re.I) else re.sub(r"\.(?:tiff?|eps)$", "", href, flags=re.I) + ".jpg"
+    return [f"https://europepmc.org/articles/{pmcid}/bin/{name}",
+            f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}/bin/{name}"]
+
+
+def figure_image(pmcid, href):
+    """(bytes, content type) of a figure, tried at Europe PMC then NCBI PMC, cached on disk; LiteratureError if none."""
+    if not re.fullmatch(r"PMC\d+", pmcid or "") or not re.fullmatch(r"[\w.\-]+", href or ""):
+        raise LiteratureError(T("图片请求无效。"))
+    FIGURE_CACHE.mkdir(parents=True, exist_ok=True)
+    stem = FIGURE_CACHE / hashlib.sha256(f"{pmcid}/{href}".encode()).hexdigest()[:24]
+    for suffix, kind in ((".jpg", "image/jpeg"), (".png", "image/png"), (".gif", "image/gif")):
+        if stem.with_suffix(suffix).is_file():
+            return stem.with_suffix(suffix).read_bytes(), kind
+    for url in figure_candidates(pmcid, href):
+        try:
+            data, kind = FETCH_IMAGE(url) if FETCH_IMAGE else _get_image(url)
+        except (LiteratureError, OSError, ValueError):
+            continue
+        suffix = {"image/png": ".png", "image/gif": ".gif"}.get(kind, ".jpg")
+        stem.with_suffix(suffix).write_bytes(data)
+        return data, kind
+    raise LiteratureError(T("取不到这张图。"))
+
+
+def _get_image(url):
+    request = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "image/*"})
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        host = urllib.parse.urlsplit(response.geturl()).netloc
+        kind = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if not any(host == h or host.endswith("." + h) for h in FIGURE_HOSTS + ("ncbi.nlm.nih.gov", "ebi.ac.uk")):
+            raise LiteratureError("redirected away")
+        if kind not in ("image/jpeg", "image/png", "image/gif"):
+            raise LiteratureError("not an image")
+        data = response.read(FIGURE_MAX + 1)
+        if len(data) > FIGURE_MAX:
+            raise LiteratureError("too large")
+        return data, kind
+
+
+FIGURE_WORDS = re.compile(r"(?:看|显示|给我|有没有|哪些|相关的?|的|里的)\s*(?:原位杂交)?(?:图|图片|图表|插图|figures?)|原位杂交图|"
+                          r"(?<![a-z])(?:figures?|figs?\.?|images?|pictures?)(?![a-z])", re.I)
+
+
+def wants_figures(text):
+    return bool(FIGURE_WORDS.search(text))
+
+
+def figures_for(found, texts, request, text, genes, number=None, limit=8):
+    """[(paper index, figure)] to show: every figure of paper ``number``, or the figures whose legends name what the
+    message (else the search) is about, best first."""
+    papers = found.get("papers") or []
+    if number is not None:
+        index = number - 1
+        if not 0 <= index < len(papers):
+            return [], T("这次检索只有 {0} 篇论文。", len(papers))
+        text_of = texts.get(index) or fulltext(papers[index])
+        if text_of:
+            texts[index] = text_of
+        if not text_of:
+            return [], T("第 {0} 篇不是开放获取，或者 Europe PMC 没有它的全文，所以看不到图；可以点链接看原文：{1}",
+                         number, link_of(papers[index]))
+        shown = [(index, f) for f in text_of["figures"] if f.get("href")]
+        return shown, T("第 {0} 篇有 {1} 张图：", number, len(shown)) if shown else T("第 {0} 篇的全文里没有图。", number)
+    asked_genes = _genes(text, genes) or request["genes"]
+    asked_types = _types(text) or request["types"]
+    gene_patterns = [_gene_pattern(g) for g in asked_genes]
+    type_patterns = [_type_pattern(name) for _, name in asked_types]
+    scored = []
+    for index, text_of in texts.items():
+        for figure in text_of["figures"]:
+            caption = figure.get("caption") or ""
+            if not figure.get("href") or (gene_patterns and not any(p.search(caption) for p in gene_patterns)):
+                continue
+            score = sum(bool(p.search(caption)) for p in gene_patterns) * 3 + sum(bool(p.search(caption)) for p in type_patterns) * 2 \
+                + (1 if re.search(r"in situ|WISH|hybridi[sz]ation|expression", caption, re.I) else 0) - 0.01 * index
+            scored.append((score, index, figure))
+    scored.sort(key=lambda item: -item[0])
+    shown = [(index, figure) for _, index, figure in scored[:limit]]
+    focus = " + ".join(asked_genes + [n for _, n in asked_types]) or "—"
+    if not texts:
+        return [], T("这次检索里没有读到开放获取的全文，所以没有图可看。")
+    if not shown:
+        return [], T("读到全文的 {0} 篇论文里，没有图注提到 {1} 的图。可以说「第 1 篇的图」看某一篇的全部图。", len(texts), focus)
+    return shown, T("读到全文的 {0} 篇论文里，图注提到 {1} 的图（最相关的在前）：", len(texts), focus)
+
+
+def figure_cards(found, texts, shown):
+    """What the page draws for each figure: the image (served by this computer, /literature/figure), its label and
+    legend, and the paper with its link and licence."""
+    cards = []
+    for index, figure in shown:
+        paper = found["papers"][index]
+        pmcid = paper.get("pmcid") or ""
+        caption = figure.get("caption") or ""
+        cards.append({"src": "/literature/figure?" + urllib.parse.urlencode({"pmcid": pmcid, "href": figure["href"]}),
+                      "label": figure.get("label") or "", "caption": caption if len(caption) <= 900 else caption[:898] + "…",
+                      "paper": paper["title"], "number": index + 1, "year": paper.get("year") or "",
+                      "ref": ref_of(paper), "url": paper["url"],
+                      "figure_url": f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/figure/{figure['id']}/" if figure.get("id") else paper["url"],
+                      "license": (texts.get(index) or {}).get("license", "")})
+    return cards
 
 
 # ───────────────────────────── 4. the summary ─────────────────────────────
@@ -617,7 +825,8 @@ def summarize(question, request, papers, items, decide, vocabulary=None):
     if decide is None or not items:
         return []
     lang = "Chinese (简体中文)" if language() == "zh" else "English"
-    listed = "\n".join(f"[{e['n']}] ({ref_of(papers[e['paper']])}, {papers[e['paper']]['year']}) {e['text']}" for e in items)
+    listed = "\n".join(f"[{e['n']}] ({ref_of(papers[e['paper']])}, {papers[e['paper']]['year']}, {e.get('where') or 'abstract'}) {e['text']}"
+                       for e in items)
     focus = ", ".join(request["genes"] + [n for _, n in request["types"]] + request["conditions"])
     messages = [{"role": "system", "content": SUMMARY_SYSTEM},
                 {"role": "user", "content": f"Question: {question}\nFocus: {focus}\n\nSentences:\n{listed}\n\n"
@@ -708,7 +917,7 @@ NEGATIVE = re.compile(r"(?<![a-z])(?:not|never)\s+(?:be\s+|been\s+)?(?:detected|
                       r"undetectable|(?<![a-z])lacks?\s+(?:\w+\s+)?expression", re.I)
 
 
-def named_types(papers, request):
+def named_types(papers, request, texts=None):
     """{(level, name): {"pos": papers, "neg": papers}}: ZMAP cell types and tissues named in sentences that describe
     the gene's expression; "neg" when the sentence says it is not there (「not detected in the notochord」)."""
     try:
@@ -717,9 +926,10 @@ def named_types(papers, request):
         return {}
     genes = [_gene_pattern(g) for g in request["genes"]]
     counted = {}
-    for paper in papers:
+    for index, paper in enumerate(papers):
         seen = {}
-        for sentence in sentences(paper["title"] + ". " + paper["abstract"]):
+        every = sentences(paper["title"] + ". ") + [s for _, found in sources_of(paper, (texts or {}).get(index)) for s in found]
+        for sentence in every:
             if genes and not any(p.search(sentence) for p in genes):
                 continue
             if not EXPRESSION.search(sentence):
@@ -748,7 +958,7 @@ def marker_support(gene):
     return support, totals
 
 
-def compare(gene, papers, request, distribution):
+def compare(gene, papers, request, distribution, texts=None):
     """ZMAP's dot plot for ``gene`` against the cell types the abstracts say do or do not express it, in three parts:
     agree / expressed in ZMAP but not found in the abstracts / in the abstracts but not expressed in ZMAP. A cell
     type counts as expressing in ZMAP when ≥30% of its cells do (the dot plot's dot size)."""
@@ -763,7 +973,7 @@ def compare(gene, papers, request, distribution):
 
     expressing = sorted((n for n in row_of if share(n) >= MODERATE and row_of[n]["n_cells"] >= 20),
                         key=lambda n: (-share(n), -row_of[n]["mean_display_log_tpm"]))
-    named = named_types(papers, request)
+    named = named_types(papers, request, texts)
     try:
         members = tissue_members()
     except Exception:  # noqa: BLE001 — without the portal index only exact cell-type names are compared
@@ -872,18 +1082,24 @@ def paper_row(n, paper):
         flags.append(T("预印本"))
     if paper.get("open_access"):
         flags.append(T("开放获取"))
+    if paper.get("figures"):
+        flags.append(T("全文 · {0} 张图", paper["figures"]))
     return [str(n), paper["year"], title, paper["journal"] or "—", [{"label": ref_of(paper), "href": paper["url"]}],
             _sep().join(flags) or "—"]
 
 
-def report(question, request, found, items, lines, comparison):
+def report(question, request, found, items, lines, comparison, texts=None):
     """The reply: what the papers say (summary, then their own sentences), ZMAP next to them, and the list."""
     papers = found["papers"]
     shown = sorted({e["paper"] for e in items})
     head = [T("文献检索 · {0}：{1}", found["source"], found["query"]),
-            (T("共 {0:,} 篇符合，全部 {1} 篇都读了；其中 {2} 篇的摘要里有直接相关的句子。", found["hits"], len(papers), len(shown))
+            (T("共 {0:,} 篇符合，全部 {1} 篇都读了；其中 {2} 篇里有直接相关的句子。", found["hits"], len(papers), len(shown))
              if len(papers) >= found["hits"] else
-             T("共 {0:,} 篇符合，读了相关度最高的 {1} 篇；其中 {2} 篇的摘要里有直接相关的句子。", found["hits"], len(papers), len(shown)))]
+             T("共 {0:,} 篇符合，读了相关度最高的 {1} 篇；其中 {2} 篇里有直接相关的句子。", found["hits"], len(papers), len(shown)))]
+    if texts:
+        figures = sum(1 for t in texts.values() for f in t["figures"] if f.get("href"))
+        head.append(T("其中 {0} 篇开放获取的论文读了全文（结果部分和图注），共 {1} 张图；说「看图」或「第 1 篇的图」可以直接看。",
+                      len(texts), figures))
     if found.get("cached"):
         head.append(T("（这次检索 30 天内搜过，用的是本机缓存。）"))
     if found.get("note"):
@@ -906,13 +1122,14 @@ def report(question, request, found, items, lines, comparison):
             summary.append(f"· {text} — " + _sep().join(refs))
         parts.append("\n".join(summary))
     if items:
-        quoted = [T("## 摘要原句：")]
+        quoted = [T("## 原句：")]
         for e in items:
             paper = papers[e["paper"]]
             first = (paper["authors"].split(",")[0].strip() if paper["authors"] else "")
             who = T("{0} 等", first) if first and "," in paper["authors"] else first
+            where = e.get("where") or T("摘要")
             quoted.append(f"· “{e['text']}” — {who}{', ' if who else ''}{paper['year']}"
-                          f"{', ' + paper['journal'] if paper['journal'] else ''}, {link_of(paper)}")
+                          f"{', ' + paper['journal'] if paper['journal'] else ''}, {link_of(paper)} · {where}")
         parts.append("\n".join(quoted))
     hint = T("想看某一篇的摘要可以说「第 3 篇讲了什么」；也可以改条件再搜，例如「只看 2015 年以后」「加上 RA」。")
     if comparison and len(comparison) == 1:          # only the title: the chart below shows the comparison
@@ -931,7 +1148,7 @@ def asks_among(text):
     return bool(AMONG.search(text))
 
 
-def among(found, request, text, genes):
+def among(found, request, text, genes, texts=None):
     """「哪两篇论文显示 cdx4 在 hindbrain 上有表达」: the papers of the last search whose title or abstract has a
     sentence naming what this message names (its genes, else the last search's, and its cell types / conditions)."""
     asked_genes = _genes(text, genes) or request["genes"]
@@ -942,13 +1159,15 @@ def among(found, request, text, genes):
     condition_patterns = [re.compile(pattern, re.I) for _, label, _, pattern in CONDITIONS if label in conditions]
     hits = []
     for index, paper in enumerate(found.get("papers") or []):
-        matched = [sentence for sentence in sentences(paper["title"] + ". " + paper["abstract"])
+        candidates = [(T("标题"), s) for s in sentences(paper["title"] + ". ")] + \
+            [(where, s) for where, found_sentences in sources_of(paper, (texts or {}).get(index)) for s in found_sentences]
+        matched = [(where, sentence) for where, sentence in candidates
                    if (not gene_patterns or any(p.search(sentence) for p in gene_patterns))
                    and all(p.search(sentence) for p in type_patterns + condition_patterns)]
         if matched:
-            hits.append((index, matched[:2]))
+            hits.append((index, matched[:3]))
     focus = " + ".join(asked_genes + [n for _, n in types] + conditions)
-    lines = [T("在上一次检索的 {0} 篇论文里，摘要中有句子同时提到 {1} 的有 {2} 篇：", len(found.get("papers") or []), focus, len(hits))]
+    lines = [T("在上一次检索的 {0} 篇论文里，有句子同时提到 {1} 的有 {2} 篇：", len(found.get("papers") or []), focus, len(hits))]
     for index, matched in hits:
         paper = found["papers"][index]
         # the paper's title as a bold heading with its link, then what it says underneath
@@ -956,9 +1175,9 @@ def among(found, request, text, genes):
         first = paper["authors"].split(",")[0].strip().rstrip(".") if paper["authors"] else ""
         who = T("{0} 等", first) if first and "," in paper["authors"] else first
         lines.append(" · ".join(x for x in (who, paper["journal"], paper["year"]) if x))
-        lines += [f"· “{sentence}”" for sentence in matched]
+        lines += [f"· “{sentence}” [[{where}]]" for where, sentence in matched]
     if not hits:
-        lines.append(T("没有。只看了摘要；可以说「搜 {0} 的文献」重新检索。", focus))
+        lines.append(T("没有。看了标题、摘要和读到的全文；可以说「搜 {0} 的文献」重新检索。", focus))
     return "\n".join(lines), [index for index, _ in hits]
 
 

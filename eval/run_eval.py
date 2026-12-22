@@ -123,6 +123,10 @@ def install_stubs(stack, recorder):
 
     def literature_fetch(url):                   # recorded answers in the Europe PMC / PubMed formats, never the network
         recorder.add("literature", url=url[:120])
+        if "fullTextXML" in url:
+            if "PMC9000001" not in url:
+                raise zmap_literature.LiteratureError("404", 404)
+            return (fixtures / "fulltext_PMC9000001.xml").read_bytes()
         name = "esearch_cdx4.json" if "esearch" in url else "efetch_cdx4.xml" if "efetch" in url else "europepmc_cdx4.json"
         return (fixtures / name).read_bytes()
 

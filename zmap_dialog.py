@@ -1959,6 +1959,24 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/session":
             self.send_json(200, {"session_key": self.server.session_key})
             return
+        if self.path.startswith("/literature/figure?"):   # a paper's figure, fetched and cached by this computer
+            import zmap_literature as lit
+            from urllib.parse import parse_qs, urlsplit
+
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                data, kind = lit.figure_image((query.get("pmcid") or [""])[0], (query.get("href") or [""])[0])
+            except lit.LiteratureError:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "private, max-age=86400")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path == "/":
             content = self.server.page
             content_type = "text/html; charset=utf-8"
@@ -2450,7 +2468,7 @@ class Handler(BaseHTTPRequestHandler):
             return True
 
         def among():
-            message, _ = lit.among(last["found"], last["request"], text, dialog.genes)
+            message, _ = lit.among(last["found"], last["request"], text, dialog.genes, last.get("texts"))
             self.send_json(200, {"message": message, "local_metadata": True, "routing": {**routing, "op": "among"}})
             return True
 
@@ -2471,6 +2489,14 @@ class Handler(BaseHTTPRequestHandler):
                 dialog.pending_literature = waiting      # something else in between: the draft waits
                 return False
         number = lit.paper_number(text) if last is not None else None
+        if last is not None and lit.wants_figures(text) and (on_literature or number is not None or lit.wants_literature(text)):
+            texts = last.setdefault("texts", {})          # 「第 3 篇的图」「cdx4 在尾芽的图」「看图」
+            shown, intro = lit.figures_for(last["found"], texts, last["request"], text, dialog.genes, number)
+            reply = {"message": intro, "local_metadata": True, "routing": {**routing, "op": "figures", "figures": len(shown)}}
+            if shown:
+                reply["figures"] = lit.figure_cards(last["found"], texts, shown)
+            self.send_json(200, reply)
+            return True
         if number is not None and (on_literature or lit.wants_literature(text)):
             self.send_json(200, {"message": lit.paper_detail(last["found"], number), "local_metadata": True,
                                  "routing": {**routing, "op": "paper"}})
@@ -2514,7 +2540,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"message": T("没能搜索文献：{0}\n联网后回复「确认」可以再试。", exc), "local_metadata": True,
                                  "routing": {"method": "literature", "op": "error"}})
             return True
-        items = lit.evidence(found["papers"], request)
+        try:                                        # open-access full texts: Results and figure legends, and figures
+            limit = int(CONFIG.get("literature_fulltext", lit.FULLTEXT_PAPERS))
+        except (TypeError, ValueError):
+            limit = lit.FULLTEXT_PAPERS
+        texts = lit.read_fulltexts(found["papers"], limit) if limit > 0 else {}
+        items = lit.evidence(found["papers"], request, texts)
         lines = []
         if items:
             try:
@@ -2527,16 +2558,16 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 zmap = query_portal({"gene": request["genes"][0], "stages": [], "cell_type": None}, include_distribution=True)
                 comparison, facts = lit.compare(request["genes"][0], found["papers"], request,
-                                                zmap.get("expression_by_cell_type") or [])
+                                                zmap.get("expression_by_cell_type") or [], texts)
             except Exception:  # noqa: BLE001 — no ZMAP portal (offline): the papers alone
                 comparison, facts = [], {}
         chart = facts.pop("chart", None) if isinstance(facts, dict) else None
         if chart and chart["rows"]:
             comparison = [T("## 和 ZMAP 对照：")]      # the chart shows the three groups; the lists stay for follow-ups
-        dialog.literature_last = {"request": copy.deepcopy(request), "found": found}
-        reply = {"message": lit.report(text, request, found, items, lines, comparison), "local_metadata": True,
+        dialog.literature_last = {"request": copy.deepcopy(request), "found": found, "texts": texts}
+        reply = {"message": lit.report(text, request, found, items, lines, comparison, texts), "local_metadata": True,
                  "routing": {"method": "literature", "op": "result", "source": found["source"], "papers": len(found["papers"]),
-                             "evidence": len(items), "summary_lines": len(lines)},
+                             "evidence": len(items), "summary_lines": len(lines), "fulltexts": len(texts)},
                  "_topic": lit.topic(request, found, facts)}
         if found["papers"]:
             reply["table"] = lit.table(found)

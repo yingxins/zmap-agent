@@ -29,11 +29,58 @@ class LiteratureTests(unittest.TestCase):
 
         def fetch(url):
             self.calls.append(url)
+            if "fullTextXML" in url:
+                if "PMC9000001" in url:
+                    return (FIXTURES / "fulltext_PMC9000001.xml").read_bytes()
+                raise lit.LiteratureError("not found", 404)
             return europepmc(url)
         lit.FETCH = fetch
+        self._figures, self._image = lit.FIGURE_CACHE, lit.FETCH_IMAGE
+        lit.FIGURE_CACHE = lit.CACHE / "figures"
 
     def tearDown(self):
         lit.FETCH, lit.CACHE = self._fetch, self._cache
+        lit.FIGURE_CACHE, lit.FETCH_IMAGE = self._figures, self._image
+
+    def test_fulltext_and_figures(self):
+        request = lit.parse("cdx4 在尾芽里的表达，文献怎么说", self.genes)
+        found = lit.search(request)
+        texts = lit.read_fulltexts(found["papers"])
+        self.assertEqual(list(texts), [0])                   # only the open-access paper with a PMC full text
+        text = texts[0]
+        self.assertEqual(len(text["results"]), 2)            # Results paragraphs, not the legend inside them
+        self.assertEqual([f["label"] for f in text["figures"]], ["Fig. 1", "Fig. 2"])
+        self.assertEqual(text["license"], "CC BY 4.0")
+        items = lit.evidence(found["papers"], request, texts)
+        self.assertEqual({e["where"] for e in items if e["paper"] == 0}, {"摘要", "Results", "Fig. 1"})
+        shown, intro = lit.figures_for(found, texts, request, "cdx4 在尾芽的图", self.genes)
+        self.assertEqual([f["label"] for _, f in shown], ["Fig. 1"])          # Fig. 2's legend has no cdx4
+        shown, intro = lit.figures_for(found, texts, request, "第 1 篇的图", self.genes, number=1)
+        self.assertEqual(len(shown), 2)
+        shown, intro = lit.figures_for(found, texts, request, "第 2 篇的图", self.genes, number=2)
+        self.assertEqual(shown, [])
+        self.assertIn("PMID 90000002", intro)
+        card = lit.figure_cards(found, texts, [(0, texts[0]["figures"][0])])[0]
+        self.assertEqual(card["src"], "/literature/figure?pmcid=PMC9000001&href=test.0001.g001")
+        self.assertEqual(card["figure_url"], "https://pmc.ncbi.nlm.nih.gov/articles/PMC9000001/figure/fig1/")
+        tried = []
+
+        def image(url):
+            tried.append(url)
+            if "europepmc" in url:
+                raise lit.LiteratureError("no")
+            return (FIXTURES / "figure.png").read_bytes(), "image/png"
+        lit.FETCH_IMAGE = image
+        data, kind = lit.figure_image("PMC9000001", "test.0001.g001")
+        self.assertEqual((kind, data[:4]), ("image/png", b"\x89PNG"))
+        self.assertEqual(len(tried), 2)                      # Europe PMC first, then NCBI PMC
+        lit.figure_image("PMC9000001", "test.0001.g001")
+        self.assertEqual(len(tried), 2)                      # cached
+        with self.assertRaises(lit.LiteratureError):
+            lit.figure_image("PMC9000001", "../etc/passwd")
+        message, hits = lit.among(found, request, "哪几篇论文显示 cdx4 在 spinal cord 有表达", self.genes, texts)
+        self.assertEqual(hits, [0])
+        self.assertIn("[[Results]]", message)
 
     def test_request_from_message(self):
         request = lit.parse("RA 处理后 hoxb7a 在 PSM 的表达，之前的研究怎么说，2015 年以后，不要预印本", self.genes)

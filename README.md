@@ -235,7 +235,14 @@ single gene, a chart of three lollipops per cell type sets ZMAP against the abst
 expressing the gene (the dot plot's dot size; 30% counts as expressed), the number of ZMAP's 8 studies in which the
 gene is a marker of that cell type (the consensus marker table; hover for the studies), and the number of abstracts
 saying it is expressed there (filled) or not ("not detected in the notochord", open). Colours group the cell types as
-agree / expressed in ZMAP but not found in the references / found in the abstracts but not expressed in ZMAP. This is word matching on abstracts, not a judgement of the papers. "what does paper 3 say" shows that abstract; "only since
+agree / expressed in ZMAP but not found in the references / found in the abstracts but not expressed in ZMAP. This is word matching on abstracts, not a judgement of the papers.
+
+For the 8 most relevant open-access papers (`literature_fulltext` in `config.json`; 0 turns it off) the full text
+is read from Europe PMC (free JATS XML): sentences from the Results and the figure legends join the abstract
+sentences, each tagged with where it comes from ("Results", "Fig. 3"). "show the figures" / "cdx4 在尾芽的图" shows
+the figures whose legends name the gene (and tissue), "figures of paper 3" all figures of one paper: the image,
+its label and legend, the paper with its link, and its licence. This computer fetches each image (Europe PMC,
+else NCBI PMC) and caches it in `cache/literature/figures/`; papers that are not open access only get a link. "what does paper 3 say" shows that abstract; "only since
 2015" right after a search starts a changed search. `literature: off` in `config.json` turns it off.
 
 ## Languages

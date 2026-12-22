@@ -46,6 +46,15 @@ th { color:var(--quiet); font-weight:650; }
 .metadata-summary th:last-child,.metadata-summary td:last-child { text-align:left; white-space:normal; }
 .literature-table th,.literature-table td { text-align:left; white-space:normal; }
 .formatted a { color:var(--accent); text-underline-offset:.18em; }
+.figure-gallery { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:14px; margin-top:10px; }
+.paper-figure { margin:0; border:1px solid #dce6e8; border-radius:8px; background:#fff; overflow:hidden; display:flex; flex-direction:column; }
+.paper-figure img { display:block; width:100%; max-height:360px; object-fit:contain; background:#f6f8f8; cursor:zoom-in; }
+.paper-figure figcaption { padding:8px 10px 10px; font-size:13px; line-height:1.45; }
+.paper-figure figcaption p { margin:4px 0 0; }
+.figure-head a { color:var(--accent); }
+.figure-license { color:#7f9197; font-size:12px; }
+.figure-more { margin-top:4px; padding:2px 8px; font-size:12px; }
+.figure-missing { display:block; padding:24px 10px; text-align:center; background:#f6f8f8; color:var(--accent); }
 button.show-all { margin:8px 0 2px; font-size:13px; }
 th button.sort { border:0; background:none; padding:0 2px; cursor:pointer; color:var(--accent); font:inherit; }
 .dataset-summary a,.metadata-summary a,#saved-files a { color:var(--accent); text-underline-offset:.18em; }
@@ -605,8 +614,74 @@ function showReply(response, reply) {
     return;
   }
   const item = show(reply.message, response.ok ? "agent" : "error", reply.data, reply.preview, reply.plot_options, reply.chart, reply.table, reply.plot_start);
+  if (Array.isArray(reply.figures) && reply.figures.length) item.appendChild(figureGallery(reply.figures));
   if (id) uploadMessages.set(id, item);
   return item;
+}
+
+// Figures of open-access papers: the image (served and cached by this computer), its label, the paper with its
+// link, the legend (shortened, 「展开」 for all of it) and the licence. A click opens the full-size image.
+function figureGallery(figures) {
+  const gallery = document.createElement("div");
+  gallery.className = "figure-gallery";
+  for (const figure of figures) {
+    const card = document.createElement("figure");
+    card.className = "paper-figure";
+    const open = document.createElement("a");
+    open.href = figure.src;
+    open.target = "_blank";
+    open.rel = "noopener";
+    const image = document.createElement("img");
+    image.loading = "lazy";
+    image.alt = `${figure.label} ${figure.paper}`;
+    image.src = figure.src;
+    image.addEventListener("error", () => {
+      const missing = document.createElement("a");
+      missing.className = "figure-missing";
+      missing.href = figure.figure_url;
+      missing.target = "_blank";
+      missing.rel = "noopener noreferrer";
+      missing.textContent = t("这张图没能取到，打开原文看图");
+      open.replaceWith(missing);
+    }, {once: true});
+    open.append(image);
+    const caption = document.createElement("figcaption");
+    const head = document.createElement("div");
+    head.className = "figure-head";
+    const label = document.createElement("b");
+    label.textContent = figure.label || t("图");
+    const paper = document.createElement("a");
+    paper.href = figure.url;
+    paper.target = "_blank";
+    paper.rel = "noopener noreferrer";
+    paper.textContent = `#${figure.number} ${figure.paper}${figure.year ? " · " + figure.year : ""} · ${figure.ref}`;
+    head.append(label, " ", paper);
+    const legend = document.createElement("p");
+    const short = figure.caption.length > 260 ? figure.caption.slice(0, 258) + "…" : figure.caption;
+    legend.textContent = short;
+    caption.append(head, legend);
+    if (short !== figure.caption) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "figure-more";
+      more.textContent = t("展开图注");
+      more.addEventListener("click", () => {
+        const full = legend.textContent === short;
+        legend.textContent = full ? figure.caption : short;
+        more.textContent = full ? t("收起图注") : t("展开图注");
+      });
+      caption.append(more);
+    }
+    if (figure.license) {
+      const licence = document.createElement("p");
+      licence.className = "figure-license";
+      licence.textContent = t("许可：{0}", figure.license);
+      caption.append(licence);
+    }
+    card.append(open, caption);
+    gallery.append(card);
+  }
+  return gallery;
 }
 
 // 「接着：…」: this answer was given as a follow-up on an earlier one; 「这是新问题」 asks the same text again as new.
