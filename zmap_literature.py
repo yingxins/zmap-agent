@@ -951,7 +951,11 @@ def among(found, request, text, genes):
     lines = [T("在上一次检索的 {0} 篇论文里，摘要中有句子同时提到 {1} 的有 {2} 篇：", len(found.get("papers") or []), focus, len(hits))]
     for index, matched in hits:
         paper = found["papers"][index]
-        lines.append(f"· #{index + 1} {paper['title']} — {paper['year']}, {link_of(paper)}")
+        # the paper's title as a bold heading with its link, then what it says underneath
+        lines.append(f"### {paper['title'].rstrip('.')} — {link_of(paper)}")
+        first = paper["authors"].split(",")[0].strip().rstrip(".") if paper["authors"] else ""
+        who = T("{0} 等", first) if first and "," in paper["authors"] else first
+        lines.append(" · ".join(x for x in (who, paper["journal"], paper["year"]) if x))
         lines += [f"· “{sentence}”" for sentence in matched]
     if not hits:
         lines.append(T("没有。只看了摘要；可以说「搜 {0} 的文献」重新检索。", focus))

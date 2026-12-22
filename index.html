@@ -28,6 +28,8 @@ section,form { border:1px solid var(--line); border-radius:16px; background:whit
 .formatted .lead { font-weight:600; }
 .formatted h4 { margin:12px 0 4px; font-size:14px; font-weight:700; color:var(--ink); }
 .formatted h4:first-child { margin-top:0; }
+.formatted h4.paper { margin:14px 0 2px; font-size:14px; line-height:1.4; }
+.formatted h4.paper + p { margin:0 0 4px; color:#536c78; font-size:13px; }
 .formatted h4.section { margin:14px 0 6px; padding:3px 8px; border-left:3px solid var(--accent); background:#e6f2ef; border-radius:2px; }
 .formatted ul,.formatted ol { margin:0 0 6px; padding-left:1.3em; }
 .formatted li { margin:3px 0; }
@@ -438,10 +440,10 @@ function formatMessage(message) {
     const line = raw.replace(/\s+$/, "");
     if (!line.trim()) { list = null; last = null; continue; }
     const s = line.match(step), b = line.match(bullet);
-    if (/^##\s/.test(line)) {                                  // 「## 标题」: a highlighted section title
+    if (/^#{2,3}\s/.test(line)) {        // 「## 标题」: a highlighted section title; 「### 标题」: a bold title (a paper)
       const h = document.createElement("h4");
-      h.className = "section";
-      appendInline(h, line.replace(/^##\s+/, ""));
+      h.className = /^###/.test(line) ? "paper" : "section";
+      appendInline(h, line.replace(/^#{2,3}\s+/, ""));
       box.appendChild(h);
       list = null; last = null;
     } else if (s && last) {
