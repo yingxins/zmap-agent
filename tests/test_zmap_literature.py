@@ -85,7 +85,7 @@ class LiteratureTests(unittest.TestCase):
         self.assertGreater(notochord["neg"], 0)
         message, hits = lit.among(found, request, "哪几篇论文显示 cdx4 在 spinal cord 有表达", self.genes, texts)
         self.assertEqual(hits, [0])
-        self.assertIn("[[Results]]", message)
+        self.assertIn("[[Results · 说有表达]]", message)
 
     def test_request_from_message(self):
         request = lit.parse("RA 处理后 hoxb7a 在 PSM 的表达，之前的研究怎么说，2015 年以后，不要预印本", self.genes)
@@ -134,7 +134,9 @@ class LiteratureTests(unittest.TestCase):
             paper("CDX4 is expressed in patients with acute erythroid leukemia.", title="CDX4 in human leukemia"),
         ]
         mentions = lit.expression_mentions(papers, request)
-        self.assertEqual({(m["paper"], m["owner"][1]) for m in mentions}, {(2, "endocrine_pancreas")})
+        self.assertEqual({(m["paper"], m["owner"][1], m["kind"]) for m in mentions},
+                         {(0, "hindbrain", "role"), (1, "hematopoietic", "role"),     # studied there, not where it is
+                          (2, "endocrine_pancreas", "pos")})                          # the human paper is left out
 
     def test_among_last_results(self):
         request = lit.parse("cdx4 文献", self.genes)
@@ -207,7 +209,7 @@ class LiteratureTests(unittest.TestCase):
         self.assertEqual(sorted(facts["agree"]), ["forerunner_cells", "notochord", "presomitic_meso", "tailbud"])
         # read like the dot plot: spinal_cord_progenitor (45% of its cells) counts, though five others have higher means
         self.assertEqual(facts["zmap_only"], ["mesoderm_progenitor", "adaxial", "spinal_cord_progenitor"])
-        self.assertEqual(facts["papers_only"], [])            # 「somites fail to form」 is a phenotype, not expression
+        self.assertEqual(facts["papers_only"], ["somites"])   # 「somites fail to form」: a role there, not expression
         self.assertIn("· notochord — ZMAP 和文献都说这里不表达", lines)   # 「not detected in the notochord」, 12% in ZMAP
         self.assertEqual([line for line in lines if line.startswith("## ")],
                          ["## ZMAP 和文献一致：", "## ZMAP 有表达，但文献里没有找到：", "## 文献里有，但 ZMAP 里没有表达："])
@@ -218,6 +220,10 @@ class LiteratureTests(unittest.TestCase):
                          [("forerunner_cells", "agree"), ("tailbud", "agree"), ("presomitic_meso", "agree"), ("notochord", "agree")])
         notochord = next(r for r in chart["rows"] if r["cell_type"] == "notochord")
         self.assertEqual((notochord["positive"], notochord["negative"], notochord["share"]), (0, 1, 0.12))
+        somites = next(r for r in chart["rows"] if r["cell_type"] == "somites")
+        self.assertEqual((somites["role"], somites["positive"]), (1, 0))
+        self.assertAlmostEqual(notochord["outside"], (sum(r["n_cells"] * r["fraction_expressing"] for r in distribution)
+                                                     - 500 * 0.12) / (len(distribution) * 500 - 500), places=3)
         spinal = next(r for r in chart["rows"] if r["cell_type"] == "spinal_cord_progenitor")
         if spinal["studies_total"]:                                   # with the ZMAP marker table
             self.assertEqual((spinal["studies"], spinal["studies_total"]), (7, 7))

@@ -977,6 +977,8 @@ def places_in(text):
     """The ZMAP cell types and tissues a text names: zmap_markers' names (Chinese too) and the words papers use
     (「tail bud」→ tailbud, 「Kupffer's vesicle」→ forerunner_cells); the longest match wins, so 「presomitic
     mesoderm」 is not also 「mesoderm」."""
+    # stages are not places: 「the 6-somite stage」「10-somite」「somitogenesis」「somite stages」
+    text = re.sub(r"\b\d+\s*[-–]?\s*somites?(?:\s+stages?)?|somites?\s+stages?|somitogenesis", " ", text, flags=re.I)
     try:
         from zmap_markers import find_types
 
@@ -992,14 +994,22 @@ CLAUSES = re.compile(r"\s*(?:;|,?\s+(?:but|whereas|while|although|and\s+not)\s+)
 NEAR = 40          # characters between the gene and the expression word: 「cdx4 transcripts are restricted to …」
 
 
+GENE_LIST = re.compile(r"(?<![A-Za-z0-9])[a-z]{2,7}\d+[a-z]{0,2}(?![A-Za-z0-9])")
+NOT_GENE = r"(?<![a-z])(?:but\s+)?not\s+(?:the\s+)?"
+STRENGTH = {"pos": 3, "role": 2, "neg": 1}      # a paper that says several things counts by the strongest
+
+
 def expression_mentions(papers, request, texts=None):
-    """[{"paper", "where", "sentence", "owner", "kind"}]: a ZMAP cell type or tissue named in a clause that says
-    where the gene is (or is not, 「not detected in the notochord」) expressed. Only zebrafish papers; the expression
-    word must be near the gene, so 「the Cdx4 transcription factor … regulators of hindbrain」 does not count; papers
-    about another species (human leukaemia, mouse) are left out."""
+    """[{"paper", "where", "sentence", "owner", "kind"}]: a ZMAP cell type or tissue named in the same clause as the
+    gene. kind "pos": the clause says the gene is expressed there (the expression word near the gene: 「cdx4 is
+    expressed in」「transcripts are restricted to」「the forerunner cells express cdx4」); "neg": it says it is not
+    (「not detected in the notochord」); "role": the gene is studied there without a word on its expression
+    (「Cdx4 regulates neural crest cell specification」). Left out: papers about another species (human leukaemia,
+    mouse), 「Cdx1 and Cdx2, but not Cdx4」, and gene lists (「tbxta, eve1, hoxd12a, lef1, cdx4」)."""
     genes = [_gene_pattern(g) for g in request["genes"]]
     # 「the forerunner cells express cdx4」: the place is the subject
     subject = [re.compile(rf"(?<![a-z])express(?:es|ing)?\s+(?:the\s+)?{re.escape(g)}(?![A-Za-z0-9])", re.I) for g in request["genes"]]
+    negated = [re.compile(NOT_GENE + re.escape(g) + r"(?![A-Za-z0-9])", re.I) for g in request["genes"]]
     found = []
     for index, paper in enumerate(papers):
         words = paper["title"] + " " + paper["abstract"]
@@ -1011,26 +1021,32 @@ def expression_mentions(papers, request, texts=None):
                     gene_at = [m.start() for p in genes for m in p.finditer(clause)]
                     if genes and not gene_at:
                         continue
-                    if not any(abs(m.start() - g) <= NEAR for m in EXPRESSED.finditer(clause) for g in (gene_at or [0])) \
-                            and not any(p.search(clause) for p in subject):
+                    if any(p.search(clause) for p in negated) or len(GENE_LIST.findall(clause)) >= 4:
                         continue
-                    kind = "neg" if NEGATIVE.search(clause) else "pos"
-                    for owner in places_in(clause):
+                    places = places_in(clause)
+                    if not places:
+                        continue
+                    if any(abs(m.start() - g) <= NEAR for m in EXPRESSED.finditer(clause) for g in (gene_at or [0])) \
+                            or any(p.search(clause) for p in subject):
+                        kind = "neg" if NEGATIVE.search(clause) else "pos"
+                    else:
+                        kind = "role"
+                    for owner in places:
                         found.append({"paper": index, "where": where, "sentence": sentence, "owner": owner, "kind": kind})
     return found
 
 
 def named_types(papers, request, texts=None, mentions=None):
-    """{(level, name): {"pos": papers, "neg": papers}} from expression_mentions; a paper that says both counts as
-    "pos"."""
+    """{(level, name): {"pos": papers, "neg": papers, "role": papers}} from expression_mentions; each paper counts
+    once per place, by the strongest thing it says (expressed > studied there > not expressed)."""
     per_paper = {}
     for item in mentions if mentions is not None else expression_mentions(papers, request, texts):
         key = (item["paper"], item["owner"])
-        if per_paper.get(key) != "pos":
+        if STRENGTH[item["kind"]] > STRENGTH.get(per_paper.get(key), 0):
             per_paper[key] = item["kind"]
     counted = {}
     for (_, owner), kind in per_paper.items():
-        counted.setdefault(owner, {"pos": 0, "neg": 0})[kind] += 1
+        counted.setdefault(owner, {"pos": 0, "neg": 0, "role": 0})[kind] += 1
     return counted
 
 
@@ -1088,7 +1104,7 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):  # noqa
     if zfin:                                      # ZFIN's curated annotations count as the literature saying "expressed"
         zfin_named = zmap_cells(zfin)
         for owner, pubs in zfin_named.items():
-            named.setdefault(owner, {"pos": 0, "neg": 0})
+            named.setdefault(owner, {"pos": 0, "neg": 0, "role": 0})
     try:
         members = tissue_members()
     except Exception:  # noqa: BLE001 — without the portal index only exact cell-type names are compared
@@ -1101,17 +1117,17 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):  # noqa
         return max(cells, key=share) if cells else None
 
     agree, zmap_only, papers_only, seen = [], [], [], set()
-    for (level, name), counts in sorted(named.items(), key=lambda item: (-item[1]["pos"], item[0][1])):
+    for (level, name), counts in sorted(named.items(), key=lambda item: (-item[1]["pos"], -item[1]["role"], item[0][1])):
         cell = best_cell(level, name)
         if cell is None or cell in seen:
             continue
         seen.add(cell)
         expressed = share(cell) >= MODERATE
-        if counts["pos"] or (level, name) in zfin_named:
+        if counts["pos"] or counts.get("role") or (level, name) in zfin_named:
             if expressed:
-                agree.append(T("· {0} — {1:.0%} 的细胞表达，文献里也说有表达", cell, share(cell)))
+                agree.append(T("· {0} — {1:.0%} 的细胞表达，文献里也提到这里", cell, share(cell)))
             else:
-                papers_only.append(T("· {0} — ZMAP 里只有 {1:.0%} 的细胞表达，文献里说有表达", cell, share(cell)))
+                papers_only.append(T("· {0} — ZMAP 里只有 {1:.0%} 的细胞表达，文献里提到这里", cell, share(cell)))
         elif expressed:                                  # 「not detected in the notochord」 but expressed in ZMAP
             zmap_only.append(T("· {0} — {1:.0%} 的细胞表达，但文献里说这里没有表达", cell, share(cell)))
         else:
@@ -1134,11 +1150,10 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):  # noqa
             continue
         papers_here = cited.setdefault(cell, {})
         entry = papers_here.setdefault(item["paper"], {"kind": item["kind"], "where": item["where"], "sentence": item["sentence"]})
-        if item["kind"] == "pos" and entry["kind"] != "pos":
-            entry.update(kind="pos", where=item["where"], sentence=item["sentence"])
+        if STRENGTH[item["kind"]] > STRENGTH[entry["kind"]]:
+            entry.update(kind=item["kind"], where=item["where"], sentence=item["sentence"])
     for cell, papers_here in cited.items():
-        counts[cell] = {"pos": sum(1 for e in papers_here.values() if e["kind"] == "pos"),
-                        "neg": sum(1 for e in papers_here.values() if e["kind"] == "neg")}
+        counts[cell] = {kind: sum(1 for e in papers_here.values() if e["kind"] == kind) for kind in ("pos", "neg", "role")}
     zfin_pubs, zfin_rows = {}, {}
     for row in zfin or []:
         for (level, name) in zmap_cells([row]):
@@ -1149,7 +1164,7 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):  # noqa
 
     def paper_refs(cell):
         out = []
-        for index, entry in sorted((cited.get(cell) or {}).items(), key=lambda item: item[1]["kind"] != "pos"):
+        for index, entry in sorted((cited.get(cell) or {}).items(), key=lambda item: -STRENGTH[item[1]["kind"]]):
             paper = papers[index]
             out.append({"ref": ref_of(paper), "url": paper["url"], "title": paper["title"], "year": paper.get("year", ""),
                         "number": index + 1, "kind": entry["kind"], "where": entry["where"], "sentence": entry["sentence"][:400]})
@@ -1168,20 +1183,29 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):  # noqa
         return out[:12]
 
     support, totals = marker_support(gene)
-    rows = [{"cell_type": cell, "category": category, "share": round(share(cell), 4),
+    total_cells = sum(row["n_cells"] for row in distribution)
+    total_expressing = sum(row["n_cells"] * row.get("fraction_expressing", 0.0) for row in distribution)
+
+    def outside(cell):
+        """The share of all other ZMAP cells that express the gene: the start of the cell type's lollipop."""
+        rest = total_cells - row_of[cell]["n_cells"]
+        return (total_expressing - row_of[cell]["n_cells"] * share(cell)) / rest if rest > 0 else 0.0
+
+    rows = [{"cell_type": cell, "category": category, "share": round(share(cell), 4), "outside": round(outside(cell), 4),
              "mean": round(row_of[cell]["mean_display_log_tpm"], 2),
              "studies": len(support.get(cell, [])), "studies_total": totals.get(cell),
              "study_names": support.get(cell, []),
              "positive": counts.get(cell, {}).get("pos", 0), "negative": counts.get(cell, {}).get("neg", 0),
+             "role": counts.get(cell, {}).get("role", 0),
              "zfin": len(zfin_pubs.get(cell, ())), "paper_refs": paper_refs(cell), "zfin_refs": zfin_refs(cell)}
             for category in ("agree", "zmap_only", "papers_only") for cell in sorted(facts[category], key=lambda c: -share(c))]
     facts["chart"] = {"kind": "literature_compare", "title": T("{0} · ZMAP 和文献", gene), "gene": gene,
                       "source": T("ZMAP 参考图谱（官网 2D Portal）") + " · Europe PMC / PubMed",
                       "scope": T("{0} 篇论文", len(papers)),
                       "rows": rows, "categories": titles, "studies_all": totals.get(None), "zfin": bool(zfin), "threshold": MODERATE, "papers": len(papers),
-                      "reading": T("从左到右：ZMAP 里表达 {0} 的细胞比例，虚线是 30%；ZMAP 的研究里 {0} 在几项研究中是这个细胞类型的 marker；"
-                                   "说这里有表达（实心）或没有表达（空心）的论文数，来自摘要和读到的全文。颜色是分组。", gene)
-                      + (T("最右：ZFIN 注释里这个部位有表达的论文数。") if zfin else "") + T("点击任一个点，可以看是哪几篇论文或哪些注释。")}
+                      "reading": T("左：ZMAP 里表达 {0} 的细胞比例，灰点是其他所有细胞里的比例，彩色点是这个细胞类型里的比例，虚线是 30%。"
+                                   "中：文献里提到这里的论文数，实心 = 说有表达，菱形 = 研究了它在这里的作用，空心 = 说没有表达；来自摘要和读到的全文。", gene)
+                      + (T("右：ZFIN 注释里这个部位有表达的来源论文数。") if zfin else "") + T("颜色是分组；点击任一个点，可以看是哪几篇论文或哪些注释。")}
     return lines, facts
 
 
@@ -1319,7 +1343,8 @@ def among(found, request, text, genes, texts=None, zfin=None):
         for item in expression_mentions(papers, sub_request, texts):
             if item["owner"][1] in places:
                 entry = by_paper.setdefault(item["paper"], [])
-                mark = item["where"] if item["kind"] == "pos" else T("{0} · 说没有表达", item["where"])
+                mark = {"pos": T("{0} · 说有表达", item["where"]), "neg": T("{0} · 说没有表达", item["where"]),
+                        "role": T("{0} · 研究了它在这里的作用", item["where"])}[item["kind"]]
                 if (mark, item["sentence"]) not in entry:
                     entry.append((mark, item["sentence"]))
         hits = [(index, matched[:3]) for index, matched in sorted(by_paper.items())]
@@ -1335,8 +1360,8 @@ def among(found, request, text, genes, texts=None, zfin=None):
             if matched:
                 hits.append((index, matched[:3]))
     focus = " + ".join(asked_genes + [n for _, n in types] + conditions)
-    head = (T("在上一次检索的 {0} 篇论文里，说 {1} 在 {2} 有（或没有）表达的有 {3} 篇：", len(papers), " + ".join(asked_genes),
-              _sep().join(n for _, n in types), len(hits)) if types else
+    head = (T("在上一次检索的 {0} 篇论文里，提到 {1} 和 {2} 的有 {3} 篇（和对照图里的「文献」是同一套判断）：", len(papers),
+              " + ".join(asked_genes), _sep().join(n for _, n in types), len(hits)) if types else
             T("在上一次检索的 {0} 篇论文里，有句子同时提到 {1} 的有 {2} 篇：", len(papers), focus, len(hits)))
     lines = [head]
     for index, matched in hits:

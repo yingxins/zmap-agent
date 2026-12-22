@@ -231,11 +231,16 @@ not answer; answers are cached in `cache/literature/` for 30 days. Abstract sent
 tissue or condition) are ranked by rule, at most two per paper, and shown unchanged with their PMID. The local model
 then writes up to five lines from those sentences only; a line must cite the sentence numbers it relies on, and a
 line with a number or a gene those sentences do not have is dropped; each line links the papers it relies on. For a
-single gene, a chart of three lollipops per cell type sets ZMAP against the abstracts: the share of ZMAP cells
-expressing the gene (the dot plot's dot size; 30% counts as expressed), the number of ZMAP's 8 studies in which the
-gene is a marker of that cell type (the consensus marker table; hover for the studies), and the number of abstracts
-saying it is expressed there (filled) or not ("not detected in the notochord", open). Colours group the cell types as
-agree / expressed in ZMAP but not found in the references / found in the abstracts but not expressed in ZMAP. This is word matching on abstracts, not a judgement of the papers.
+single gene, a chart sets ZMAP against the literature per cell type: the share of ZMAP cells expressing the gene, as
+a line from all other cells (grey) to this cell type (as in the markers view; 30% counts as expressed); the papers
+that name the place with the gene — filled when a sentence says it is expressed there (the expression word next
+to the gene: "cdx4 is expressed in", "transcripts are restricted to"), a diamond when they study its role there
+("Cdx4 regulates neural crest specification"), open when they say it is not ("not detected in the notochord");
+gene lists, "but not Cdx4", stage names ("6-somite stage") and papers on other species are left out — and ZFIN's
+source papers. Colours group the cell types as agree / expressed in ZMAP but not found in the references / found in
+the references but not expressed in ZMAP; clicking a dot lists the papers and their sentences, ZFIN's annotations,
+or the ZMAP studies in which the gene is a marker. "which paper says cdx4 is expressed in X" reads the papers the
+same way, and adds ZFIN's annotations of X. This is word matching on abstracts, not a judgement of the papers.
 
 For the 8 most relevant open-access papers (`literature_fulltext` in `config.json`; 0 turns it off) the full text
 is read from Europe PMC (free JATS XML): sentences from the Results and the figure legends join the abstract
