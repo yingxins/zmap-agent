@@ -57,6 +57,9 @@ def labels():
     for _, _, label in zmap_metadata.VAR_FLAGS: add(label, "zmap_metadata.VAR_FLAGS")
     for _, _, label in zmap_metadata.DISPERSION_ALIASES: add(label, "zmap_metadata.DISPERSION_ALIASES")
     for intent in zmap_vector.INTENTS.values(): add(intent.label, "zmap_vector.INTENTS")
+    for text in constant(ROOT / "zmap_cards.py", "SHORT").values(): add(text, "zmap_cards.SHORT")
+    for _, groups in constant(ROOT / "zmap_cards.py", "HELP_GROUPS"):
+        for subgroup, _ in groups: add(subgroup, "zmap_cards.HELP_GROUPS")
     return texts
 
 

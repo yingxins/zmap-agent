@@ -28,6 +28,7 @@ section,form { border:1px solid var(--line); border-radius:16px; background:whit
 .formatted .lead { font-weight:600; }
 .formatted h4 { margin:12px 0 4px; font-size:14px; font-weight:700; color:var(--ink); }
 .formatted h4:first-child { margin-top:0; }
+.formatted .example { color:#7f9197; font-size:12.5px; margin-left:6px; white-space:nowrap; }
 .formatted h4.paper { margin:14px 0 2px; font-size:14px; line-height:1.4; }
 .formatted h4.paper + p { margin:0 0 4px; color:#536c78; font-size:13px; }
 .formatted h4.section { margin:14px 0 6px; padding:3px 8px; border-left:3px solid var(--accent); background:#e6f2ef; border-radius:2px; }
@@ -397,17 +398,29 @@ function replyTable(record) {
 // a short line ending in 「：」/":" is a heading, 「· 」 lines are a list, indented 「1. 」 lines are its numbered
 // sub-steps, 「名称：值」 bullets get the name in bold, and the 「来源 …」 / "Source …" line is set small.
 // 「[PMID 123](https://…)」 in an answer is a link; everything else stays text.
+// Also 「**bold**」 and 「[[an example]]」 (drawn lighter, as in the help menu).
 function appendInline(node, text) {
-  const pattern = /\[([^\]\n]{1,120})\]\((https:\/\/[^\s)]+)\)/g;
+  const pattern = /\[\[([^\]\n]+)\]\]|\*\*([^*\n]+)\*\*|\[([^\]\n]{1,120})\]\((https:\/\/[^\s)]+)\)/g;
   let at = 0, match;
   while ((match = pattern.exec(text))) {
     if (match.index > at) node.append(text.slice(at, match.index));
-    const link = document.createElement("a");
-    link.href = match[2];
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.textContent = match[1];
-    node.append(link);
+    if (match[1] !== undefined) {
+      const example = document.createElement("span");
+      example.className = "example";
+      example.textContent = match[1];
+      node.append(example);
+    } else if (match[2] !== undefined) {
+      const bold = document.createElement("b");
+      bold.textContent = match[2];
+      node.append(bold);
+    } else {
+      const link = document.createElement("a");
+      link.href = match[4];
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = match[3];
+      node.append(link);
+    }
     at = match.index + match[0].length;
   }
   if (at < text.length) node.append(text.slice(at));
@@ -428,7 +441,7 @@ function formatMessage(message) {
   const heading = line => line.length <= 48 && /[：:]\s*$/.test(line) && !/^\s*[·•]/.test(line) && !/https?:/.test(line);
   const withLabel = (node, value) => {
     const m = value.match(/^([^：:。，,.]{1,24}?)([：:])\s*(.+)$/);
-    if (m && !/^\d/.test(m[1]) && !/https?$/.test(m[1]) && !/[\[\]“"]/.test(m[1])) {
+    if (m && !/^\d/.test(m[1]) && !/https?$/.test(m[1]) && !/[\[\]“"*]/.test(m[1])) {
       const b = document.createElement("span");
       b.className = "label";
       b.textContent = m[1] + m[2];

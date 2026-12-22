@@ -250,16 +250,61 @@ def cue(card):
     return (card.cue_en if current() == "en" else card.cue) or say(card)
 
 
-def help_text():
-    from zmap_i18n import T, current
+HELP_GROUPS = (   # (section, [(subgroup or None, [card keys])]) — the menu that 「hello」「你能做什么」 shows
+    ("Data Processing", [
+        ("质控与预处理", ["metadata", "distribution", "doublets", "preprocess"]),
+        ("降维与批次", ["plot_embedding", "compute_embedding", "pca_permutation", "batch_effect", "batch_correction"]),
+        ("差异分析", ["differential_expression", "pseudobulk_de", "differential_abundance"]),
+    ]),
+    ("ZMAP search", [
+        ("查 ZMAP 参考图谱", ["zmap_expression", "zmap_markers"]),
+        ("用 ZMAP 注释你上传的数据", ["map_zmap", "annotate_zmap", "annotation_threshold", "celltype_crosstab",
+                                     "compare_reference", "gene_panels"]),
+    ]),
+    ("Literature search", [(None, ["literature"])]),
+)
+SHORT = {    # one line per entry in the menu (the cards' own summaries are longer: they also feed the matcher)
+    "metadata": "数细胞、基因和各组的数量，列出列名和取值",
+    "distribution": "数值列的分布图，拖动阈值可以另存过滤后的文件",
+    "doublets": "用 Scrublet / scDblFinder 算双细胞分数",
+    "preprocess": "确认原始 counts 所在的层，再做 normalize、log1p、HVG 和 scale",
+    "plot_embedding": "画文件里已有的 UMAP 或 PCA，按列或基因着色",
+    "compute_embedding": "重新计算 PCA 和 UMAP，先确认参数",
+    "pca_permutation": "打乱基因后重做 PCA，看有几个主成分高于随机",
+    "batch_effect": "用 scIB 指标评估批次效应",
+    "batch_correction": "先确认方法、批次列和参数，再去除批次效应",
+    "differential_expression": "两组细胞的 Wilcoxon 检验，或每组的 marker 基因",
+    "pseudobulk_de": "有生物学重复时，按样本加总后比较两个条件",
+    "differential_abundance": "比较两个条件之间细胞类型的比例",
+    "zmap_expression": "一个基因在 ZMAP 哪些细胞类型里表达",
+    "zmap_markers": "一个细胞类型或组织的跨研究共识 marker 基因",
+    "map_zmap": "把你的数据投影到 ZMAP 的 UMAP 上",
+    "annotate_zmap": "预测每个细胞的细胞类型、组织和发育时间",
+    "annotation_threshold": "按预测概率拖动阈值，保留通过的细胞",
+    "celltype_crosstab": "你自己的注释和 ZMAP 预测的交叉表、热图和一致性",
+    "compare_reference": "同一个基因在你的数据和 ZMAP 里并排对比",
+    "gene_panels": "在这份文件的 UMAP 上并排看基因",
+    "literature": "搜论文，给出摘要原句、带出处的概括，并和 ZMAP 对照",
+}
 
-    english = current() == "en"
-    lines = [T("这里可以做这些事（分析上传数据时，先在「已上传的数据」里选中一份 h5ad 文件）：")]
-    for card in CARDS:
-        if card.key == "help":
-            continue
-        mark = T("（C4 作业，先出计划再运行）") if card.c4 else ""
-        if card.key in ("chitchat",):
-            continue
-        lines.append(T("· {0}：{1}{2} 例如「{3}」", title(card), summary(card), mark, say(card)))
+
+def help_text():
+    """The menu: three highlighted sections (## …), bold subgroups (### …), one bold title per entry, a short line,
+    and the example in a lighter style ([[…]], drawn by index.html)."""
+    from zmap_i18n import T
+
+    by_key = {card.key: card for card in CARDS}
+    lines = [T("这里可以做这些事：")]
+    for section, groups in HELP_GROUPS:
+        lines.append(f"## {section}")
+        if section == "Data Processing":
+            lines.append(T("先在「已上传的数据」里选中一份 h5ad 文件。"))
+        for subgroup, keys in groups:
+            if subgroup:
+                lines.append(f"### {T(subgroup)}")
+            for key in keys:
+                card = by_key.get(key)
+                if card is None:
+                    continue
+                lines.append(f"· **{title(card)}** — {T(SHORT[key])} [[{T('例如「{0}」', say(card))}]]")
     return "\n".join(lines)
