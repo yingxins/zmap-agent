@@ -97,7 +97,7 @@ TOOL_WORDS = re.compile(
     r"zmap|zebrahub|p32|图谱|官网|marker|标记基因|标志基因|标记物|特征基因|映射|投影|双细胞|热图|置换检验|主成分|降维|嵌入|"
     r"轨迹|启动子|可及性|发育阶段|发育时间|体节期|胚胎|箱线图|小提琴图|富集分析|参考数据|参考图谱|单细胞|测序|批次|去批次|整合效果|"
     r"差异表达|差异丰度|差异基因|细胞比例|细胞组成|预处理|高变基因|质控|低质量|(?:标准化|归一化|对数化)(?:过|一下|下|和|与)|(?:做|进行|帮我|请)\s*(?:一下)?\s*(?:标准化|归一化)|"
-    r"(?<![a-z])(?:c4|atlas|portal|markers?|annotate|doublets?|heatmap|crosstab|permutation|differential|trajectory|"
+    r"(?<![a-z])(?:c4|zfin|atlas|portal|markers?|annotate|doublets?|heatmap|crosstab|permutation|differential|trajectory|"
     r"promoters?|accessib\w*|peaks?|atac|scrna|snrna|rna-?seq|hpf|somites?|embryos?|developmental|scrublet|scdblfinder|"
     r"scanpy|seurat|embeddings?|projections?|projected|benchmark\w*|violin|boxplot|enrichment|knn|min_dist|neighbors|zebrafish\s+atlas|batch\w*|scib|i?lisi|clisi|kbet|harmony|scanorama|scvi|pcr|pseudo-?bulk|deseq2?|pre-?process\w*|normali[sz]\w*|log1p|hvgs?|highly\s+variable|pydeseq2|edger|milo|sccoda|propeller|limma|wilcoxon|qc|low[\s-]*quality|filter_(?:cells|genes)|min_(?:genes|cells|counts)|bras|graph\s+connectivity|silhouette|isolated\s+labels?|nmi|"
     r"reference\s+(?:atlas|map\w*|data)|single[-\s]cell)(?![a-z])|\d+\s*hpf|\bpc\d+\b", re.I)

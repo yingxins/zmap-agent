@@ -242,7 +242,14 @@ is read from Europe PMC (free JATS XML): sentences from the Results and the figu
 sentences, each tagged with where it comes from ("Results", "Fig. 3"). "show the figures" / "cdx4 在尾芽的图" shows
 the figures whose legends name the gene (and tissue), "figures of paper 3" all figures of one paper: the image,
 its label and legend, the paper with its link, and its licence. This computer fetches each image (Europe PMC,
-else NCBI PMC) and caches it in `cache/literature/figures/`; papers that are not open access only get a link. "what does paper 3 say" shows that abstract; "only since
+else NCBI PMC) and caches it in `cache/literature/figures/`; papers that are not open access only get a link.
+
+ZFIN's curated wild-type expression annotations (gene, anatomy, stage, assay, publication — mostly in situ
+hybridisation) are downloaded once from ZFIN's free download files into `cache/zfin/` and refreshed after 90 days.
+A literature search for one gene adds a ZFIN line (how many annotations and papers, the most frequent places, a
+link to the gene's ZFIN expression page), and the annotations within ZMAP's 3–120 hpf count in the comparison:
+the chart gets a fourth lollipop, the number of papers ZFIN annotates for each cell type. "where is cdx4
+expressed according to ZFIN" / "ZFIN 里 cdx4 在哪里表达" lists the annotations by anatomy with their stages. "what does paper 3 say" shows that abstract; "only since
 2015" right after a search starts a changed search. `literature: off` in `config.json` turns it off.
 
 ## Languages
@@ -302,6 +309,7 @@ development tool for a setup that has them. See `eval/README.md`.
 | `zmap_de.py`, `zmap_differential.py` | differential expression (plan, methods, plots) and abundance (propeller, Milo, scCODA) |
 | `zmap_preprocess.py` | preprocessing: raw-count detection, normalize / log1p / HVG / scale, writing the new file |
 | `zmap_analysis.py`, `zmap_markers.py`, `zmap_pca_test.py`, `zmap_filter.py`, `zmap_gene_panels.py` | local analyses |
+| `zmap_zfin.py` | ZFIN's curated expression annotations: download, index, mapping to ZMAP cell types |
 | `zmap_qc.py` | low-quality cells and genes: scanpy QC metrics, thresholds, the filtered copy |
 | `zmap_literature.py` | literature search: query, Europe PMC / PubMed, evidence sentences, cited summary, comparison with ZMAP |
 | `zmap_portal.py`, `query_*.py` | ZMAP website, cluster and P32 queries |

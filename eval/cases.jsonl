@@ -404,3 +404,6 @@
 {"id":"qc-no-file","tags":["qc"],"text":"做一下质控过滤","expect":{"route":"qc.need_file"}}
 {"id":"qc-not-doublets","tags":["upload","qc"],"upload":"haley","text":"算一下双细胞分数","expect":{"route":["ask.doublets","c4.*","doublets*"]},"note":"双细胞不是 QC 过滤"}
 {"id":"lit-fulltext-figures","tags":["literature","multiturn"],"turns":[{"text":"cdx4 在尾芽里的表达，文献怎么说？","expect":{"route":"literature.question"}},{"text":"确认","expect":{"route":"literature.result","contains":["读了全文","Fig. 1","Results"]}},{"text":"cdx4 在尾芽的图","expect":{"route":"literature.figures","contains":["图注提到 cdx4"]}},{"text":"第 2 篇的图","expect":{"route":"literature.figures","contains":["不是开放获取"]}},{"text":"第 1 篇的图","expect":{"route":"literature.figures","contains":["第 1 篇有 2 张图"]}}],"note":"P4a：开放获取全文的原句和图"}
+{"id":"zfin-answer","tags":["literature","zfin"],"text":"ZFIN 里 cdx4 在哪里表达","expect":{"route":"literature.zfin","contains":["presomitic mesoderm","4 篇论文","ZDB-GENE-980526-330"]}}
+{"id":"zfin-in-search","tags":["literature","zfin","multiturn"],"turns":[{"text":"cdx4 的论文","expect":{"route":"literature.question"}},{"text":"确认","expect":{"route":"literature.result","contains":["ZFIN：cdx4 有 6 条野生型表达注释"]}}]}
+{"id":"zfin-need-gene","tags":["literature","zfin"],"text":"ZFIN 怎么说","expect":{"route":"literature.zfin_need_gene"}}

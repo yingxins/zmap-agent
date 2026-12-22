@@ -131,6 +131,14 @@ def install_stubs(stack, recorder):
         return (fixtures / name).read_bytes()
 
     stack.enter_context(patch.object(zmap_literature, "FETCH", literature_fetch))
+    import zmap_zfin
+
+    def zfin_fetch(url):                           # synthetic files in ZFIN's download format
+        recorder.add("zfin", url=url)
+        return (fixtures / ("zfin_stage_ontology.txt" if "stage" in url else "zfin_wildtype-expression_fish.txt")).read_bytes()
+
+    stack.enter_context(patch.object(zmap_zfin, "FETCH", zfin_fetch))
+    stack.enter_context(patch.object(zmap_zfin, "CACHE", Path(tempfile.mkdtemp(prefix="zmap-zfin-"))))
     stack.enter_context(patch.object(zmap_literature, "CACHE", Path(tempfile.mkdtemp(prefix="zmap-literature-"))))
 
     real_route = zmap_vector.route

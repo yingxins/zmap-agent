@@ -2488,6 +2488,24 @@ class Handler(BaseHTTPRequestHandler):
             if not lit.wants_literature(text):
                 dialog.pending_literature = waiting      # something else in between: the draft waits
                 return False
+        import zmap_zfin
+
+        if zmap_zfin.wants_zfin(text):                  # 「ZFIN 里 cdx4 在哪里表达」: the curated annotations, local
+            genes = lit._genes(text, dialog.genes)
+            if not genes and isinstance(gene_context, dict) and gene_context.get("gene"):
+                genes = [dialog.genes.get(str(gene_context["gene"]).casefold(), gene_context["gene"])]
+            if not genes and last is not None and last["request"]["genes"]:
+                genes = last["request"]["genes"][:1]
+            if not genes:
+                self.send_json(200, {"message": T("请说要查的基因，例如「ZFIN 里 cdx4 在哪里表达」。"), "local_metadata": True,
+                                     "routing": {**routing, "op": "zfin_need_gene"}})
+                return True
+            try:
+                answer = zmap_zfin.answer(genes[0])
+            except zmap_zfin.ZfinError as exc:
+                answer = {"message": str(exc)}
+            self.send_json(200, {**answer, "local_metadata": True, "routing": {**routing, "op": "zfin", "gene": genes[0]}})
+            return True
         number = lit.paper_number(text) if last is not None else None
         if last is not None and lit.wants_figures(text) and (on_literature or number is not None or lit.wants_literature(text)):
             texts = last.setdefault("texts", {})          # 「第 3 篇的图」「cdx4 在尾芽的图」「看图」
@@ -2553,19 +2571,28 @@ class Handler(BaseHTTPRequestHandler):
                     lines = lit.summarize(text, request, found["papers"], items, decide, dialog.genes)
             except Exception:  # noqa: BLE001 — the model is optional: the sentences are shown anyway
                 lines = []
-        comparison, facts = [], {}
+        comparison, facts, zfin_rows, zfin_line = [], {}, None, ""
+        if len(request["genes"]) == 1:                # ZFIN's curated annotations (downloaded once, then local)
+            import zmap_zfin
+
+            try:
+                zfin_rows = zmap_zfin.annotations(request["genes"][0])
+                zfin_line = zmap_zfin.summary_line(request["genes"][0], zfin_rows)
+            except zmap_zfin.ZfinError as exc:
+                zfin_line = T("· ZFIN：{0}", exc)
         if len(request["genes"]) == 1 and found["papers"]:
             try:
                 zmap = query_portal({"gene": request["genes"][0], "stages": [], "cell_type": None}, include_distribution=True)
                 comparison, facts = lit.compare(request["genes"][0], found["papers"], request,
-                                                zmap.get("expression_by_cell_type") or [], texts)
+                                                zmap.get("expression_by_cell_type") or [], texts,
+                                                [r for r in zfin_rows or [] if zmap_zfin.in_zmap_time(r)])
             except Exception:  # noqa: BLE001 — no ZMAP portal (offline): the papers alone
                 comparison, facts = [], {}
         chart = facts.pop("chart", None) if isinstance(facts, dict) else None
         if chart and chart["rows"]:
             comparison = [T("## 和 ZMAP 对照：")]      # the chart shows the three groups; the lists stay for follow-ups
         dialog.literature_last = {"request": copy.deepcopy(request), "found": found, "texts": texts}
-        reply = {"message": lit.report(text, request, found, items, lines, comparison, texts), "local_metadata": True,
+        reply = {"message": lit.report(text, request, found, items, lines, comparison, texts, zfin_line), "local_metadata": True,
                  "routing": {"method": "literature", "op": "result", "source": found["source"], "papers": len(found["papers"]),
                              "evidence": len(items), "summary_lines": len(lines), "fulltexts": len(texts)},
                  "_topic": lit.topic(request, found, facts)}

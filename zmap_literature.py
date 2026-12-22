@@ -934,10 +934,13 @@ def named_types(papers, request, texts=None):
                 continue
             if not EXPRESSION.search(sentence):
                 continue                                 # 「somites fail to form」 is a phenotype, not where it is expressed
-            kind = "neg" if NEGATIVE.search(sentence) else "pos"
-            for owner in find_types(sentence):
-                if seen.get(owner) != "pos":
-                    seen[owner] = kind
+            # 「persists in the spinal cord progenitors but is absent from the notochord」: the negation is read
+            # clause by clause, so only the notochord counts as "not expressed"
+            for clause in re.split(r"\s*(?:;|,?\s+(?:but|whereas|while|although|and\s+not)\s+)", sentence):
+                kind = "neg" if NEGATIVE.search(clause) else "pos"
+                for owner in find_types(clause):
+                    if seen.get(owner) != "pos":
+                        seen[owner] = kind
         for owner, kind in seen.items():
             counted.setdefault(owner, {"pos": 0, "neg": 0})[kind] += 1
     return counted
@@ -958,7 +961,7 @@ def marker_support(gene):
     return support, totals
 
 
-def compare(gene, papers, request, distribution, texts=None):
+def compare(gene, papers, request, distribution, texts=None, zfin=None):
     """ZMAP's dot plot for ``gene`` against the cell types the abstracts say do or do not express it, in three parts:
     agree / expressed in ZMAP but not found in the abstracts / in the abstracts but not expressed in ZMAP. A cell
     type counts as expressing in ZMAP when ≥30% of its cells do (the dot plot's dot size)."""
@@ -974,6 +977,13 @@ def compare(gene, papers, request, distribution, texts=None):
     expressing = sorted((n for n in row_of if share(n) >= MODERATE and row_of[n]["n_cells"] >= 20),
                         key=lambda n: (-share(n), -row_of[n]["mean_display_log_tpm"]))
     named = named_types(papers, request, texts)
+    zfin_named = {}
+    if zfin:                                      # ZFIN's curated annotations count as the literature saying "expressed"
+        from zmap_zfin import zmap_cells
+
+        zfin_named = zmap_cells(zfin)
+        for owner, pubs in zfin_named.items():
+            named.setdefault(owner, {"pos": 0, "neg": 0})
     try:
         members = tissue_members()
     except Exception:  # noqa: BLE001 — without the portal index only exact cell-type names are compared
@@ -992,21 +1002,21 @@ def compare(gene, papers, request, distribution, texts=None):
             continue
         seen.add(cell)
         expressed = share(cell) >= MODERATE
-        if counts["pos"]:
+        if counts["pos"] or (level, name) in zfin_named:
             if expressed:
-                agree.append(T("· {0} — {1:.0%} 的细胞表达，摘要里也说有表达", cell, share(cell)))
+                agree.append(T("· {0} — {1:.0%} 的细胞表达，文献里也说有表达", cell, share(cell)))
             else:
-                papers_only.append(T("· {0} — ZMAP 里只有 {1:.0%} 的细胞表达，摘要里说有表达", cell, share(cell)))
+                papers_only.append(T("· {0} — ZMAP 里只有 {1:.0%} 的细胞表达，文献里说有表达", cell, share(cell)))
         elif expressed:                                  # 「not detected in the notochord」 but expressed in ZMAP
-            zmap_only.append(T("· {0} — {1:.0%} 的细胞表达，但摘要说这里没有表达", cell, share(cell)))
+            zmap_only.append(T("· {0} — {1:.0%} 的细胞表达，但文献里说这里没有表达", cell, share(cell)))
         else:
-            agree.append(T("· {0} — ZMAP 和摘要都说这里不表达", cell))
+            agree.append(T("· {0} — ZMAP 和文献都说这里不表达", cell))
     for cell in expressing:
         if cell not in seen:
             zmap_only.append(T("· {0} — {1:.0%} 的细胞表达", cell, share(cell)))
     none = T("· 没有")
-    titles = {"agree": T("ZMAP 和文献一致"), "zmap_only": T("ZMAP 有表达，但文献摘要里没有找到"),
-              "papers_only": T("文献摘要里有，但 ZMAP 里没有表达")}
+    titles = {"agree": T("ZMAP 和文献一致"), "zmap_only": T("ZMAP 有表达，但文献里没有找到"),
+              "papers_only": T("文献里有，但 ZMAP 里没有表达")}
     lines = [f"## {titles['agree']}：", *(agree or [none]), f"## {titles['zmap_only']}：", *(zmap_only or [none]),
              f"## {titles['papers_only']}：", *(papers_only or [none])]
     facts = {"agree": [line.split(" — ")[0].lstrip("· ") for line in agree],
@@ -1019,18 +1029,26 @@ def compare(gene, papers, request, distribution, texts=None):
             seen_counts = counts.setdefault(cell, {"pos": 0, "neg": 0})
             seen_counts["pos"] = max(seen_counts["pos"], c["pos"])
             seen_counts["neg"] = max(seen_counts["neg"], c["neg"])
+    zfin_pubs = {}
+    for (level, name), pubs in zfin_named.items():
+        cell = best_cell(level, name)
+        if cell is not None:
+            zfin_pubs.setdefault(cell, set()).update(pubs)
     support, totals = marker_support(gene)
     rows = [{"cell_type": cell, "category": category, "share": round(share(cell), 4),
              "mean": round(row_of[cell]["mean_display_log_tpm"], 2),
              "studies": len(support.get(cell, [])), "studies_total": totals.get(cell),
              "study_names": support.get(cell, []),
-             "positive": counts.get(cell, {}).get("pos", 0), "negative": counts.get(cell, {}).get("neg", 0)}
+             "positive": counts.get(cell, {}).get("pos", 0), "negative": counts.get(cell, {}).get("neg", 0),
+             "zfin": len(zfin_pubs.get(cell, ()))}
             for category in ("agree", "zmap_only", "papers_only") for cell in sorted(facts[category], key=lambda c: -share(c))]
-    facts["chart"] = {"kind": "literature_compare", "title": T("{0} · ZMAP 和文献摘要", gene), "gene": gene,
+    facts["chart"] = {"kind": "literature_compare", "title": T("{0} · ZMAP 和文献", gene), "gene": gene,
                       "source": T("ZMAP 参考图谱（官网 2D Portal）") + " · Europe PMC / PubMed",
-                      "scope": T("{0} 篇论文的摘要", len(papers)),
-                      "rows": rows, "categories": titles, "studies_all": totals.get(None), "threshold": MODERATE, "papers": len(papers),
-                      "reading": T("左：ZMAP 里表达 {0} 的细胞比例，虚线是 30%。中：ZMAP 的研究里，{0} 在多少项研究中是这个细胞类型的 marker（共有这个细胞类型的研究数在悬停里）。右：说这里有表达（实心）或没有表达（空心）的摘要篇数。颜色是分组。", gene)}
+                      "scope": T("{0} 篇论文", len(papers)),
+                      "rows": rows, "categories": titles, "studies_all": totals.get(None), "zfin": bool(zfin), "threshold": MODERATE, "papers": len(papers),
+                      "reading": T("从左到右：ZMAP 里表达 {0} 的细胞比例，虚线是 30%；ZMAP 的研究里 {0} 在几项研究中是这个细胞类型的 marker；"
+                                   "说这里有表达（实心）或没有表达（空心）的论文数，来自摘要和读到的全文。颜色是分组。", gene)
+                      + (T("最右：ZFIN 注释里这个部位有表达的论文数。") if zfin else "")}
     return lines, facts
 
 
@@ -1088,7 +1106,7 @@ def paper_row(n, paper):
             _sep().join(flags) or "—"]
 
 
-def report(question, request, found, items, lines, comparison, texts=None):
+def report(question, request, found, items, lines, comparison, texts=None, zfin_line=""):
     """The reply: what the papers say (summary, then their own sentences), ZMAP next to them, and the list."""
     papers = found["papers"]
     shown = sorted({e["paper"] for e in items})
@@ -1131,6 +1149,8 @@ def report(question, request, found, items, lines, comparison, texts=None):
             quoted.append(f"· “{e['text']}” — {who}{', ' if who else ''}{paper['year']}"
                           f"{', ' + paper['journal'] if paper['journal'] else ''}, {link_of(paper)} · {where}")
         parts.append("\n".join(quoted))
+    if zfin_line:
+        parts.append(zfin_line)
     hint = T("想看某一篇的摘要可以说「第 3 篇讲了什么」；也可以改条件再搜，例如「只看 2015 年以后」「加上 RA」。")
     if comparison and len(comparison) == 1:          # only the title: the chart below shows the comparison
         parts += [hint, comparison[0]]

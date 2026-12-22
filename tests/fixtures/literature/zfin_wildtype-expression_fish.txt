@@ -1,0 +1,7 @@
+ZDB-GENE-980526-330	cdx4	WT	ZDB-TERM-100331-1	tail bud			1-4 somites	5-9 somites	mRNA in situ hybridization	MMO:0000655	ZDB-PUB-900001-1	ZDB-EST-1		ZDB-FISH-1	
+ZDB-GENE-980526-330	cdx4	WT	ZDB-TERM-100331-2	presomitic mesoderm			1-4 somites	5-9 somites	mRNA in situ hybridization	MMO:0000655	ZDB-PUB-900001-1	ZDB-EST-1		ZDB-FISH-1	
+ZDB-GENE-980526-330	cdx4	WT	ZDB-TERM-100331-2	presomitic mesoderm			5-9 somites	5-9 somites	mRNA in situ hybridization	MMO:0000655	ZDB-PUB-900001-2	ZDB-EST-1		ZDB-FISH-1	
+ZDB-GENE-980526-330	cdx4	WT	ZDB-TERM-100331-3	spinal cord			Prim-5	Prim-5	mRNA in situ hybridization	MMO:0000655	ZDB-PUB-900001-2	ZDB-EST-1		ZDB-FISH-1	
+ZDB-GENE-980526-330	cdx4	WT	ZDB-TERM-100331-4	Kupffer's vesicle			5-9 somites	5-9 somites	mRNA in situ hybridization	MMO:0000655	ZDB-PUB-900001-3	ZDB-EST-1		ZDB-FISH-1	
+ZDB-GENE-980526-330	cdx4	WT	ZDB-TERM-100331-5	intestine			Adult	Adult	RNA Seq	MMO:0000659	ZDB-PUB-900001-4			ZDB-FISH-1	
+ZDB-GENE-990415-270	myod1	WT	ZDB-TERM-100331-6	adaxial cell			1-4 somites	5-9 somites	mRNA in situ hybridization	MMO:0000655	ZDB-PUB-900001-5			ZDB-FISH-1	

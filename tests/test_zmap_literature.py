@@ -78,6 +78,11 @@ class LiteratureTests(unittest.TestCase):
         self.assertEqual(len(tried), 2)                      # cached
         with self.assertRaises(lit.LiteratureError):
             lit.figure_image("PMC9000001", "../etc/passwd")
+        named = lit.named_types(found["papers"], request, texts)
+        spinal = next(c for (level, name), c in named.items() if "spinal_cord" in name)
+        notochord = next(c for (level, name), c in named.items() if name == "notochord")
+        self.assertGreater(spinal["pos"], 0)                 # 「persists in … spinal cord progenitors but is absent …」
+        self.assertGreater(notochord["neg"], 0)
         message, hits = lit.among(found, request, "哪几篇论文显示 cdx4 在 spinal cord 有表达", self.genes, texts)
         self.assertEqual(hits, [0])
         self.assertIn("[[Results]]", message)
@@ -189,9 +194,9 @@ class LiteratureTests(unittest.TestCase):
         # read like the dot plot: spinal_cord_progenitor (45% of its cells) counts, though five others have higher means
         self.assertEqual(facts["zmap_only"], ["mesoderm_progenitor", "adaxial", "spinal_cord_progenitor"])
         self.assertEqual(facts["papers_only"], [])            # 「somites fail to form」 is a phenotype, not expression
-        self.assertIn("· notochord — ZMAP 和摘要都说这里不表达", lines)   # 「not detected in the notochord」, 12% in ZMAP
+        self.assertIn("· notochord — ZMAP 和文献都说这里不表达", lines)   # 「not detected in the notochord」, 12% in ZMAP
         self.assertEqual([line for line in lines if line.startswith("## ")],
-                         ["## ZMAP 和文献一致：", "## ZMAP 有表达，但文献摘要里没有找到：", "## 文献摘要里有，但 ZMAP 里没有表达："])
+                         ["## ZMAP 和文献一致：", "## ZMAP 有表达，但文献里没有找到：", "## 文献里有，但 ZMAP 里没有表达："])
         self.assertFalse(any(mark in line for line in lines for mark in "（）()→"))
         chart = facts["chart"]
         self.assertEqual(chart["kind"], "literature_compare")

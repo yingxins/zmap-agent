@@ -867,20 +867,36 @@ const ZmapPlots = (() => {
       const said = group.filter(row => row.positive > 0), denied = group.filter(row => !row.positive && row.negative > 0);
       traces.push({type: 'scatter', mode: 'markers', xaxis: 'x3', legendgroup: key, showlegend: false,
         x: said.map(row => row.positive), y: said.map(row => row.cell_type), marker: {color: colour, size: 10},
-        text: said.map(row => t('{0}：{1} 篇摘要说有表达', row.cell_type, row.positive)), hovertemplate: '%{text}<extra></extra>'});
+        text: said.map(row => t('{0}：{1} 篇论文说有表达', row.cell_type, row.positive)), hovertemplate: '%{text}<extra></extra>'});
       traces.push({type: 'scatter', mode: 'markers', xaxis: 'x3', legendgroup: key, showlegend: false,
         x: denied.map(row => row.negative), y: denied.map(row => row.cell_type),
         marker: {color: '#fff', size: 10, line: {color: colour, width: 2}},
-        text: denied.map(row => t('{0}：{1} 篇摘要说没有表达', row.cell_type, row.negative)), hovertemplate: '%{text}<extra></extra>'});
+        text: denied.map(row => t('{0}：{1} 篇论文说没有表达', row.cell_type, row.negative)), hovertemplate: '%{text}<extra></extra>'});
+    }
+    if (chart.zfin) {                                           // a fourth lollipop: ZFIN's curated annotations
+      for (const key of ['agree', 'zmap_only', 'papers_only']) {
+        const group = rows.filter(row => row.category === key);
+        traces.push(stick(group, 'x4', row => row.zfin || 0, colours[key], key));
+        traces.push({type: 'scatter', mode: 'markers', xaxis: 'x4', legendgroup: key, showlegend: false,
+          x: group.map(row => row.zfin || 0), y: group.map(row => row.cell_type), marker: {size: 10, color: colours[key]},
+          text: group.map(row => t('{0}：ZFIN 里 {1} 篇论文注释了这里的表达', row.cell_type, row.zfin || 0)),
+          hovertemplate: '%{text}<extra></extra>'});
+      }
     }
     const size = layout(Math.max(300, 26 * names.length + 130));
     const studies = chart.studies_all || Math.max(1, ...rows.map(row => row.studies_total || row.studies || 0));
     const papers = Math.max(1, ...rows.map(row => Math.max(row.positive, row.negative)));
-    size.xaxis = {...size.xaxis, domain: [0, 0.42], range: [0, 105], title: {text: t('ZMAP：表达的细胞比例（%）')}, zeroline: false};
-    size.xaxis2 = {domain: [0.5, 0.73], range: [0, studies + 0.5], dtick: 1, zeroline: false, anchor: 'y',
+    const d = chart.zfin ? [[0, 0.34], [0.4, 0.56], [0.62, 0.79], [0.85, 1]] : [[0, 0.42], [0.5, 0.73], [0.81, 1]];
+    size.xaxis = {...size.xaxis, domain: d[0], range: [0, 105], title: {text: t('ZMAP：表达的细胞比例（%）')}, zeroline: false};
+    size.xaxis2 = {domain: d[1], range: [0, studies + 0.5], dtick: 1, zeroline: false, anchor: 'y',
       title: {text: t('ZMAP：研究数')}, gridcolor: '#e4ecee'};
-    size.xaxis3 = {domain: [0.81, 1], range: [0, papers + 0.6], dtick: papers > 8 ? undefined : 1, zeroline: false, anchor: 'y',
-      title: {text: t('文献：摘要篇数')}, gridcolor: '#e4ecee'};
+    size.xaxis3 = {domain: d[2], range: [0, papers + 0.6], dtick: papers > 8 ? undefined : 1, zeroline: false, anchor: 'y',
+      title: {text: t('文献：论文数')}, gridcolor: '#e4ecee'};
+    if (chart.zfin) {
+      const zfin = Math.max(1, ...rows.map(row => row.zfin || 0));
+      size.xaxis4 = {domain: d[3], range: [0, zfin + 0.6], dtick: zfin > 8 ? undefined : 1, zeroline: false, anchor: 'y',
+        title: {text: t('ZFIN：论文数')}, gridcolor: '#e4ecee'};
+    }
     size.yaxis = {...size.yaxis, type: 'category', categoryorder: 'array', categoryarray: names, automargin: true};
     size.legend = {orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom'};
     size.margin = {...(size.margin || {}), t: 40};
