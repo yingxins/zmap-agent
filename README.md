@@ -212,16 +212,19 @@ somites been reported". The request is read without a model: genes from the ZMAP
 tissues (Chinese names too) mapped to the words papers use (`tailbud` → `"tail bud" OR tailbud`), conditions
 (RA, mutant, morpholino, CRISPR, regeneration, Wnt/Fgf/Bmp/Notch/Hedgehog, single-cell, in situ), years and
 preprints. The query is shown first and can be changed ("add RA", "only since 2015", "remove tailbud",
-"no preprints", "30 papers"); nothing is sent before "confirm".
+"no preprints", "50 papers"); nothing is sent before "confirm". The 100 most relevant papers are read and
+listed by default (the page shows the first 20; ask for up to 500).
 
 Europe PMC (abstracts of PubMed, PMC and preprints such as bioRxiv) is searched first, PubMed E-utilities if it does
 not answer; answers are cached in `cache/literature/` for 30 days. Abstract sentences that name the gene (and the
 tissue or condition) are ranked by rule, at most two per paper, and shown unchanged with their PMID. The local model
 then writes up to five lines from those sentences only; a line must cite the sentence numbers it relies on, and a
-line with a number or a gene those sentences do not have is dropped. For a single gene, ZMAP's mean expression by
-cell type (the ZMAP website's tracks) is set against the cell types and tissues that the abstracts say express it —
-or say do not ("not detected in the notochord") — as agree / named only by the papers / high only in ZMAP. This is
-word matching on abstracts, not a judgement of the papers. "what does paper 3 say" shows that abstract; "only since
+line with a number or a gene those sentences do not have is dropped; each line links the papers it relies on. For a
+single gene, a chart of three lollipops per cell type sets ZMAP against the abstracts: the share of ZMAP cells
+expressing the gene (the dot plot's dot size; 30% counts as expressed), the number of ZMAP's 8 studies in which the
+gene is a marker of that cell type (the consensus marker table; hover for the studies), and the number of abstracts
+saying it is expressed there (filled) or not ("not detected in the notochord", open). Colours group the cell types as
+agree / expressed in ZMAP but not found in the references / found in the abstracts but not expressed in ZMAP. This is word matching on abstracts, not a judgement of the papers. "what does paper 3 say" shows that abstract; "only since
 2015" right after a search starts a changed search. `literature: off` in `config.json` turns it off.
 
 ## Languages

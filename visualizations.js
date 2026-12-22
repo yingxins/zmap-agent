@@ -675,43 +675,54 @@ const ZmapPlots = (() => {
 
   /* Literature next to ZMAP: per cell type, a line from 0 to the share of ZMAP cells expressing the gene (left) and
      to the number of abstracts that say it is expressed (filled dot) or not (open dot, right); colour = the group. */
+  /* Literature next to ZMAP, three lollipops per cell type: the share of ZMAP cells expressing the gene, the ZMAP
+     studies in which it is a marker of that cell type, and the abstracts saying it is (filled) or is not (open)
+     expressed there. Colour = the group (agree / ZMAP only / papers only). */
   function literatureCompare(Plotly, host, caption, chart) {
     const colours = {agree: '#1f7a5c', zmap_only: '#2f6fb3', papers_only: '#c2410c'};
     const rows = [...chart.rows].reverse();                     // the first group at the top
     const names = rows.map(row => row.cell_type);
     const traces = [];
+    const stick = (group, axis, value, colour, key) => {
+      const xs = [], ys = [];
+      for (const row of group) { xs.push(0, value(row), null); ys.push(row.cell_type, row.cell_type, null); }
+      return {type: 'scatter', mode: 'lines', x: xs, y: ys, xaxis: axis, line: {color: colour, width: 3}, hoverinfo: 'skip',
+        showlegend: false, legendgroup: key};
+    };
     for (const key of ['agree', 'zmap_only', 'papers_only']) {
       const group = rows.filter(row => row.category === key);
       const colour = colours[key];
-      const lineX = [], lineY = [], countX = [], countY = [];
-      for (const row of group) {
-        lineX.push(0, row.share * 100, null); lineY.push(row.cell_type, row.cell_type, null);
-        countX.push(0, Math.max(row.positive, row.negative), null); countY.push(row.cell_type, row.cell_type, null);
-      }
-      traces.push({type: 'scatter', mode: 'lines', x: lineX, y: lineY, line: {color: colour, width: 3}, hoverinfo: 'skip',
-        showlegend: false, legendgroup: key});
-      traces.push({type: 'scatter', mode: 'markers', name: chart.categories[key], legendgroup: key,
-        // an empty group still gets its legend entry, so all three groups are always named
+      traces.push(stick(group, 'x', row => row.share * 100, colour, key));
+      // an empty group still gets its legend entry, so all three groups are always named
+      traces.push({type: 'scatter', mode: 'markers', name: chart.categories[key], legendgroup: key, showlegend: true,
         x: group.length ? group.map(row => row.share * 100) : [null], y: group.length ? group.map(row => row.cell_type) : [null],
-        marker: {color: colour, size: 10},
+        marker: {size: 10, color: colour},
         text: group.map(row => t('{0}：{1}% 的细胞表达，平均 {2}', row.cell_type, (row.share * 100).toFixed(0), row.mean.toFixed(1))),
-        hovertemplate: '%{text}<extra></extra>', showlegend: true});
-      traces.push({type: 'scatter', mode: 'lines', x: countX, y: countY, xaxis: 'x2', line: {color: colour, width: 3},
-        hoverinfo: 'skip', showlegend: false, legendgroup: key});
-      const said = group.filter(row => row.positive > 0), denied = group.filter(row => row.negative > 0);
+        hovertemplate: '%{text}<extra></extra>'});
+      traces.push(stick(group, 'x2', row => row.studies, colour, key));
       traces.push({type: 'scatter', mode: 'markers', xaxis: 'x2', legendgroup: key, showlegend: false,
+        x: group.map(row => row.studies), y: group.map(row => row.cell_type), marker: {size: 10, color: colour},
+        text: group.map(row => t('{0}：{1} 项研究里是 marker（有这个细胞类型的研究共 {2} 项）', row.cell_type, row.studies,
+          row.studies_total ?? '?') + (row.study_names?.length ? '<br>' + row.study_names.join(', ') : '')),
+        hovertemplate: '%{text}<extra></extra>'});
+      traces.push(stick(group, 'x3', row => Math.max(row.positive, row.negative), colour, key));
+      const said = group.filter(row => row.positive > 0), denied = group.filter(row => !row.positive && row.negative > 0);
+      traces.push({type: 'scatter', mode: 'markers', xaxis: 'x3', legendgroup: key, showlegend: false,
         x: said.map(row => row.positive), y: said.map(row => row.cell_type), marker: {color: colour, size: 10},
         text: said.map(row => t('{0}：{1} 篇摘要说有表达', row.cell_type, row.positive)), hovertemplate: '%{text}<extra></extra>'});
-      traces.push({type: 'scatter', mode: 'markers', xaxis: 'x2', legendgroup: key, showlegend: false,
+      traces.push({type: 'scatter', mode: 'markers', xaxis: 'x3', legendgroup: key, showlegend: false,
         x: denied.map(row => row.negative), y: denied.map(row => row.cell_type),
         marker: {color: '#fff', size: 10, line: {color: colour, width: 2}},
         text: denied.map(row => t('{0}：{1} 篇摘要说没有表达', row.cell_type, row.negative)), hovertemplate: '%{text}<extra></extra>'});
     }
     const size = layout(Math.max(300, 26 * names.length + 130));
-    const most = Math.max(1, ...rows.map(row => Math.max(row.positive, row.negative)));
-    size.xaxis = {...size.xaxis, domain: [0, 0.56], range: [0, 105], title: {text: t('ZMAP：表达的细胞比例（%）')}, zeroline: false};
-    size.xaxis2 = {domain: [0.66, 1], range: [0, most + 0.6], dtick: most > 8 ? undefined : 1, zeroline: false,
-      title: {text: t('文献：摘要篇数')}, gridcolor: '#e4ecee', anchor: 'y'};
+    const studies = chart.studies_all || Math.max(1, ...rows.map(row => row.studies_total || row.studies || 0));
+    const papers = Math.max(1, ...rows.map(row => Math.max(row.positive, row.negative)));
+    size.xaxis = {...size.xaxis, domain: [0, 0.42], range: [0, 105], title: {text: t('ZMAP：表达的细胞比例（%）')}, zeroline: false};
+    size.xaxis2 = {domain: [0.5, 0.73], range: [0, studies + 0.5], dtick: 1, zeroline: false, anchor: 'y',
+      title: {text: t('ZMAP：研究数')}, gridcolor: '#e4ecee'};
+    size.xaxis3 = {domain: [0.81, 1], range: [0, papers + 0.6], dtick: papers > 8 ? undefined : 1, zeroline: false, anchor: 'y',
+      title: {text: t('文献：摘要篇数')}, gridcolor: '#e4ecee'};
     size.yaxis = {...size.yaxis, type: 'category', categoryorder: 'array', categoryarray: names, automargin: true};
     size.legend = {orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom'};
     size.margin = {...(size.margin || {}), t: 40};

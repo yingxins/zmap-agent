@@ -58,8 +58,8 @@ class LiteratureTests(unittest.TestCase):
         self.assertIn("RA", request["conditions"])
         self.assertTrue(lit.update(request, "去掉尾芽", self.genes))
         self.assertEqual(request["types"], [])
-        self.assertTrue(lit.update(request, "30 篇", self.genes))
-        self.assertEqual(request["size"], 30)
+        self.assertTrue(lit.update(request, "50 篇", self.genes))
+        self.assertEqual(request["size"], 50)
         self.assertFalse(lit.update(request, "确认", self.genes))
 
     def test_only_and_new_request_replace(self):
@@ -152,6 +152,9 @@ class LiteratureTests(unittest.TestCase):
                          [("forerunner_cells", "agree"), ("tailbud", "agree"), ("presomitic_meso", "agree"), ("notochord", "agree")])
         notochord = next(r for r in chart["rows"] if r["cell_type"] == "notochord")
         self.assertEqual((notochord["positive"], notochord["negative"], notochord["share"]), (0, 1, 0.12))
+        spinal = next(r for r in chart["rows"] if r["cell_type"] == "spinal_cord_progenitor")
+        if spinal["studies_total"]:                                   # with the ZMAP marker table
+            self.assertEqual((spinal["studies"], spinal["studies_total"]), (7, 7))
 
     def test_report_and_paper(self):
         request = lit.parse("cdx4 在尾芽里的表达，文献怎么说", self.genes)

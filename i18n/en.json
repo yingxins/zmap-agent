@@ -1409,7 +1409,6 @@
  "要在文献库里搜这些（只发送下面的检索词，不会发送你的数据）：": "I will search the literature databases for this (only the search terms below are sent, never your data):",
  "· 年份：{0}　· 预印本：{1}　· 最多 {2} 篇": "· Years: {0} · Preprints: {1} · At most {2} papers",
  "检索式（Europe PMC）：{0}": "Query (Europe PMC): {0}",
- "回复「确认」开始搜索；也可以先改，例如「加上 RA」「只看 2015 年以后」「去掉尾芽」「不要预印本」「30 篇」。": "Reply \"confirm\" to search, or change it first, e.g. \"add RA\", \"only since 2015\", \"remove tailbud\", \"no preprints\", \"30 papers\".",
  "文献检索 · {0}：{1}": "Literature search · {0}: {1}",
  "想看某一篇的摘要可以说「第 3 篇讲了什么」；也可以改条件再搜，例如「只看 2015 年以后」「加上 RA」。": "To read one abstract, say \"what does paper 3 say\"; or change the search, e.g. \"only since 2015\", \"add RA\".",
  "这次检索只有 {0} 篇论文。": "This search has only {0} papers.",
@@ -1474,8 +1473,6 @@
  "## 摘要原句：": "## Sentences from the abstracts:",
  "文献摘要里有、但 ZMAP 里没有表达的：{0}，值得看原文的发育时间和实验条件。": "Found in the abstracts but not expressed in ZMAP: {0}; worth checking the developmental time and conditions in the papers.",
  "· {0} — {1:.0%} 的细胞表达": "· {0} — {1:.0%} of cells express it",
- "· {0} — {1:.0%} 的细胞表达，{2} 篇摘要说有表达": "· {0} — {1:.0%} of cells express it; {2} abstracts say it is expressed",
- "· {0} — ZMAP 里只有 {1:.0%} 的细胞表达，{2} 篇摘要说有表达": "· {0} — only {1:.0%} of cells express it in ZMAP; {2} abstracts say it is expressed",
  "· {0} — {1:.0%} 的细胞表达，但摘要说这里没有表达": "· {0} — {1:.0%} of cells express it, but the abstracts say it is not expressed here",
  "· {0} — ZMAP 和摘要都说这里不表达": "· {0} — neither ZMAP nor the abstracts report expression here",
  "ZMAP 和文献一致": "ZMAP and the references agree",
@@ -1483,6 +1480,9 @@
  "文献摘要里有，但 ZMAP 里没有表达": "Found in the reference abstracts but not expressed in ZMAP",
  "## 和 ZMAP 对照：": "## Compared with ZMAP:",
  "{0} · ZMAP 和文献摘要": "{0} · ZMAP and the abstracts",
- "左：ZMAP 里表达 {0} 的细胞比例（气泡图的点大小），虚线是 30%。右：说这里有表达（实心）或没有表达（空心）的摘要篇数。": "Left: share of ZMAP cells expressing {0} (the dot plot's dot size); the dashed line is 30%. Right: number of abstracts saying it is expressed here (filled) or not (open).",
- "{0} 篇论文的摘要": "abstracts of {0} papers"
+ "{0} 篇论文的摘要": "abstracts of {0} papers",
+ "· {0} — {1:.0%} 的细胞表达，摘要里也说有表达": "· {0} — {1:.0%} of cells express it; the abstracts describe expression too",
+ "· {0} — ZMAP 里只有 {1:.0%} 的细胞表达，摘要里说有表达": "· {0} — only {1:.0%} of cells express it in ZMAP; the abstracts describe expression",
+ "回复「确认」开始搜索；也可以先改，例如「加上 RA」「只看 2015 年以后」「去掉尾芽」「不要预印本」「50 篇」。": "Reply \"confirm\" to search, or change it first, e.g. \"add RA\", \"only since 2015\", \"remove tailbud\", \"no preprints\", \"50 papers\".",
+ "左：ZMAP 里表达 {0} 的细胞比例，虚线是 30%。中：ZMAP 的研究里，{0} 在多少项研究中是这个细胞类型的 marker（共有这个细胞类型的研究数在悬停里）。右：说这里有表达（实心）或没有表达（空心）的摘要篇数。颜色是分组。": "Left: share of ZMAP cells expressing {0}; the dashed line is 30%. Middle: in how many ZMAP studies {0} is a marker of the cell type (hover for how many studies have that cell type). Right: number of abstracts saying it is expressed here (filled) or not (open). Colour is the group."
 }

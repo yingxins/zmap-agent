@@ -46,7 +46,7 @@ EFETCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 AGENT = "zmap-agent/1.0 (https://github.com/yingxins/zmap-agent)"
 TIMEOUT = 20
 MIN_INTERVAL = 0.4          # seconds between two calls to the same host (both ask for ≤3 requests a second)
-DEFAULT_SIZE = 200          # every paper up to this many is read and listed; the page shows the first 20
+DEFAULT_SIZE = 100          # the most relevant papers read and listed; the page shows the first 20
 MAX_SIZE = 500
 LIST_FIRST = 20
 MAX_EVIDENCE = 8
@@ -275,7 +275,7 @@ DROP = re.compile(r"^\s*(?:去掉|删掉|不要|不看|拿掉|去除)\s*|^\s*(?:
 
 
 def update(request, text, genes):
-    """A change to a request before it is sent (「加上 RA」「只看 2015 年以后」「去掉尾芽」「不要预印本」「30 篇」);
+    """A change to a request before it is sent (「加上 RA」「只看 2015 年以后」「去掉尾芽」「不要预印本」「50 篇」);
     True if something changed."""
     before = json.dumps(request, sort_keys=True)
     since, until = _years(text)
@@ -733,6 +733,21 @@ def named_types(papers, request):
     return counted
 
 
+def marker_support(gene):
+    """({cell type: [studies in which the gene is a marker of it]}, {cell type: studies that have that cell type})
+    from the ZMAP consensus marker table (zmap-tools): the per-study view the atlas itself keeps. ({}, {}) without it."""
+    try:
+        from zmap_markers import _studies_total, table
+
+        by_type = table("CellType")
+    except Exception:  # noqa: BLE001 — the marker table is optional here
+        return {}, {}
+    totals = {name: _studies_total(rows[0]) for name, rows in by_type.items() if rows}
+    support = {name: row["studies"] for name, rows in by_type.items() for row in rows if row["gene"] == gene}
+    totals[None] = len({study for rows in by_type.values() for row in rows for study in row["studies"]})
+    return support, totals
+
+
 def compare(gene, papers, request, distribution):
     """ZMAP's dot plot for ``gene`` against the cell types the abstracts say do or do not express it, in three parts:
     agree / expressed in ZMAP but not found in the abstracts / in the abstracts but not expressed in ZMAP. A cell
@@ -769,9 +784,9 @@ def compare(gene, papers, request, distribution):
         expressed = share(cell) >= MODERATE
         if counts["pos"]:
             if expressed:
-                agree.append(T("· {0} — {1:.0%} 的细胞表达，{2} 篇摘要说有表达", cell, share(cell), counts["pos"]))
+                agree.append(T("· {0} — {1:.0%} 的细胞表达，摘要里也说有表达", cell, share(cell)))
             else:
-                papers_only.append(T("· {0} — ZMAP 里只有 {1:.0%} 的细胞表达，{2} 篇摘要说有表达", cell, share(cell), counts["pos"]))
+                papers_only.append(T("· {0} — ZMAP 里只有 {1:.0%} 的细胞表达，摘要里说有表达", cell, share(cell)))
         elif expressed:                                  # 「not detected in the notochord」 but expressed in ZMAP
             zmap_only.append(T("· {0} — {1:.0%} 的细胞表达，但摘要说这里没有表达", cell, share(cell)))
         else:
@@ -794,15 +809,18 @@ def compare(gene, papers, request, distribution):
             seen_counts = counts.setdefault(cell, {"pos": 0, "neg": 0})
             seen_counts["pos"] = max(seen_counts["pos"], c["pos"])
             seen_counts["neg"] = max(seen_counts["neg"], c["neg"])
+    support, totals = marker_support(gene)
     rows = [{"cell_type": cell, "category": category, "share": round(share(cell), 4),
              "mean": round(row_of[cell]["mean_display_log_tpm"], 2),
+             "studies": len(support.get(cell, [])), "studies_total": totals.get(cell),
+             "study_names": support.get(cell, []),
              "positive": counts.get(cell, {}).get("pos", 0), "negative": counts.get(cell, {}).get("neg", 0)}
             for category in ("agree", "zmap_only", "papers_only") for cell in sorted(facts[category], key=lambda c: -share(c))]
     facts["chart"] = {"kind": "literature_compare", "title": T("{0} · ZMAP 和文献摘要", gene), "gene": gene,
                       "source": T("ZMAP 参考图谱（官网 2D Portal）") + " · Europe PMC / PubMed",
                       "scope": T("{0} 篇论文的摘要", len(papers)),
-                      "rows": rows, "categories": titles, "threshold": MODERATE, "papers": len(papers),
-                      "reading": T("左：ZMAP 里表达 {0} 的细胞比例（气泡图的点大小），虚线是 30%。右：说这里有表达（实心）或没有表达（空心）的摘要篇数。", gene)}
+                      "rows": rows, "categories": titles, "studies_all": totals.get(None), "threshold": MODERATE, "papers": len(papers),
+                      "reading": T("左：ZMAP 里表达 {0} 的细胞比例，虚线是 30%。中：ZMAP 的研究里，{0} 在多少项研究中是这个细胞类型的 marker（共有这个细胞类型的研究数在悬停里）。右：说这里有表达（实心）或没有表达（空心）的摘要篇数。颜色是分组。", gene)}
     return lines, facts
 
 
@@ -833,7 +851,7 @@ def describe(request):
     lines.append(T("· 年份：{0}　· 预印本：{1}　· 最多 {2} 篇", years, T("包括") if request["preprints"] else T("不包括"),
                    request["size"]))
     lines.append(T("检索式（Europe PMC）：{0}", query(request)))
-    lines.append(T("回复「确认」开始搜索；也可以先改，例如「加上 RA」「只看 2015 年以后」「去掉尾芽」「不要预印本」「30 篇」。"))
+    lines.append(T("回复「确认」开始搜索；也可以先改，例如「加上 RA」「只看 2015 年以后」「去掉尾芽」「不要预印本」「50 篇」。"))
     return "\n".join(lines)
 
 
