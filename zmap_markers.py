@@ -272,11 +272,10 @@ def reason(level, row, name):
              T("类内 {0} 的细胞表达、类外 {1}（富集 {2:.0f} 倍）", _percent(row["frac_in_mean"]), _percent(row["frac_out_mean"]),
                row["enrich_mean"])]
     if row["unique"]:
-        parts.append(T("只在这一类里是 marker"))
+        parts.append(T("unique marker，只在这一类里是 marker"))
     else:
         others = also_marks(level, row["gene"], name)
-        if others:
-            parts.append(T("在 {0} 里也是靠前的 marker", _join(others)))
+        parts.append(T("common marker，在 {0} 里也是靠前的 marker", _join(others)) if others else T("common marker"))
     return "；".join(parts) if current() == "zh" else "; ".join(parts)
 
 

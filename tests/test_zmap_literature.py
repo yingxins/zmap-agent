@@ -122,6 +122,20 @@ class LiteratureTests(unittest.TestCase):
         self.assertTrue(lit.update(request, "组织类型只搜forerunner cells", self.genes))
         self.assertEqual(request["types"], [["CellType", "forerunner_cells"]])
 
+    def test_expression_mentions_are_strict(self):
+        request = lit.parse("cdx4 文献", self.genes)
+
+        def paper(abstract, title="A zebrafish study"):
+            return {"title": title, "abstract": abstract, "pmid": "1", "url": "u", "year": "2020"}
+        papers = [
+            paper("Two molecules, RA and the Cdx4 transcription factor, have been implicated as important regulators of hindbrain development."),
+            paper("Expression profiling showed that Cdx4 and Sall4 coregulate genes that initiate hematopoiesis."),
+            paper("In zebrafish, cdx4 is selectively expressed in endocrine delta cells and crucial for their specification."),
+            paper("CDX4 is expressed in patients with acute erythroid leukemia.", title="CDX4 in human leukemia"),
+        ]
+        mentions = lit.expression_mentions(papers, request)
+        self.assertEqual({(m["paper"], m["owner"][1]) for m in mentions}, {(2, "endocrine_pancreas")})
+
     def test_among_last_results(self):
         request = lit.parse("cdx4 文献", self.genes)
         found = lit.search(request)

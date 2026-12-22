@@ -860,18 +860,18 @@ const ZmapPlots = (() => {
       traces.push(stick(group, 'x2', row => row.studies, colour, key));
       traces.push({type: 'scatter', mode: 'markers', xaxis: 'x2', legendgroup: key, showlegend: false,
         x: group.map(row => row.studies), y: group.map(row => row.cell_type), marker: {size: 10, color: colour},
-        text: group.map(row => t('{0}：{1} 项研究里是 marker（有这个细胞类型的研究共 {2} 项）', row.cell_type, row.studies,
-          row.studies_total ?? '?') + (row.study_names?.length ? '<br>' + row.study_names.join(', ') : '')),
+        text: group.map(row => t('{0}：{1} 项研究里被选为 marker（有这个细胞类型的研究共 {2} 项）', row.cell_type, row.studies,
+          row.studies_total ?? '?') + '<br>' + t('marker 要求在这一类里比其他细胞高很多；有表达但不特异的不算') + '<br>' + t('点击看详情')),
         hovertemplate: '%{text}<extra></extra>'});
       traces.push(stick(group, 'x3', row => Math.max(row.positive, row.negative), colour, key));
       const said = group.filter(row => row.positive > 0), denied = group.filter(row => !row.positive && row.negative > 0);
       traces.push({type: 'scatter', mode: 'markers', xaxis: 'x3', legendgroup: key, showlegend: false,
         x: said.map(row => row.positive), y: said.map(row => row.cell_type), marker: {color: colour, size: 10},
-        text: said.map(row => t('{0}：{1} 篇论文说有表达', row.cell_type, row.positive)), hovertemplate: '%{text}<extra></extra>'});
+        text: said.map(row => t('{0}：{1} 篇论文说有表达', row.cell_type, row.positive) + '<br>' + t('点击看是哪几篇')), hovertemplate: '%{text}<extra></extra>'});
       traces.push({type: 'scatter', mode: 'markers', xaxis: 'x3', legendgroup: key, showlegend: false,
         x: denied.map(row => row.negative), y: denied.map(row => row.cell_type),
         marker: {color: '#fff', size: 10, line: {color: colour, width: 2}},
-        text: denied.map(row => t('{0}：{1} 篇论文说没有表达', row.cell_type, row.negative)), hovertemplate: '%{text}<extra></extra>'});
+        text: denied.map(row => t('{0}：{1} 篇论文说没有表达', row.cell_type, row.negative) + '<br>' + t('点击看是哪几篇')), hovertemplate: '%{text}<extra></extra>'});
     }
     if (chart.zfin) {                                           // a fourth lollipop: ZFIN's curated annotations
       for (const key of ['agree', 'zmap_only', 'papers_only']) {
@@ -879,7 +879,7 @@ const ZmapPlots = (() => {
         traces.push(stick(group, 'x4', row => row.zfin || 0, colours[key], key));
         traces.push({type: 'scatter', mode: 'markers', xaxis: 'x4', legendgroup: key, showlegend: false,
           x: group.map(row => row.zfin || 0), y: group.map(row => row.cell_type), marker: {size: 10, color: colours[key]},
-          text: group.map(row => t('{0}：ZFIN 里 {1} 篇论文注释了这里的表达', row.cell_type, row.zfin || 0)),
+          text: group.map(row => t('{0}：ZFIN 的注释来自 {1} 篇论文', row.cell_type, row.zfin || 0) + '<br>' + t('点击看注释')),
           hovertemplate: '%{text}<extra></extra>'});
       }
     }
@@ -889,13 +889,13 @@ const ZmapPlots = (() => {
     const d = chart.zfin ? [[0, 0.34], [0.4, 0.56], [0.62, 0.79], [0.85, 1]] : [[0, 0.42], [0.5, 0.73], [0.81, 1]];
     size.xaxis = {...size.xaxis, domain: d[0], range: [0, 105], title: {text: t('ZMAP：表达的细胞比例（%）')}, zeroline: false};
     size.xaxis2 = {domain: d[1], range: [0, studies + 0.5], dtick: 1, zeroline: false, anchor: 'y',
-      title: {text: t('ZMAP：研究数')}, gridcolor: '#e4ecee'};
+      title: {text: t('ZMAP：作为 marker 的研究数')}, gridcolor: '#e4ecee'};
     size.xaxis3 = {domain: d[2], range: [0, papers + 0.6], dtick: papers > 8 ? undefined : 1, zeroline: false, anchor: 'y',
       title: {text: t('文献：论文数')}, gridcolor: '#e4ecee'};
     if (chart.zfin) {
       const zfin = Math.max(1, ...rows.map(row => row.zfin || 0));
       size.xaxis4 = {domain: d[3], range: [0, zfin + 0.6], dtick: zfin > 8 ? undefined : 1, zeroline: false, anchor: 'y',
-        title: {text: t('ZFIN：论文数')}, gridcolor: '#e4ecee'};
+        title: {text: t('ZFIN：注释来源论文数')}, gridcolor: '#e4ecee'};
     }
     size.yaxis = {...size.yaxis, type: 'category', categoryorder: 'array', categoryarray: names, automargin: true};
     size.legend = {orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom'};
@@ -903,7 +903,62 @@ const ZmapPlots = (() => {
     size.shapes = [{type: 'line', xref: 'x', yref: 'paper', x0: chart.threshold * 100, x1: chart.threshold * 100, y0: 0, y1: 1,
       line: {color: '#7f9197', width: 1, dash: 'dash'}}];
     caption.textContent = '';                                   // the reading is already above the chart
-    return Plotly.react(host, traces, size, config);
+    // a click on a lollipop lists what stands behind it: the papers and their sentences, the ZMAP studies, or
+    // ZFIN's annotations with their source publications
+    const detail = element('div', '', 'zmap-lit-detail');
+    detail.hidden = true;
+    caption.before(detail);
+    const link = (label, url) => {
+      const a = element('a', label);
+      a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      return a;
+    };
+    const showDetail = (row, axis) => {
+      detail.replaceChildren();
+      detail.hidden = false;
+      const close = element('button', '×', 'zmap-lit-close');
+      close.type = 'button';
+      close.setAttribute('aria-label', t('关闭'));
+      close.addEventListener('click', () => { detail.hidden = true; });
+      const list = element('ul');
+      let heading;
+      if (axis === 'x3') {
+        heading = t('{0}：文献里怎么说（{1} 篇说有表达，{2} 篇说没有）', row.cell_type, row.positive, row.negative);
+        for (const ref of row.paper_refs || []) {
+          const item = element('li');
+          const head = element('div');
+          head.append(element('b', ref.kind === 'pos' ? t('有表达') : t('没有表达')), ' ',
+            link(`#${ref.number} ${ref.title}${ref.year ? ' · ' + ref.year : ''} · ${ref.ref}`, ref.url));
+          item.append(head, element('q', ref.sentence), element('span', ' ' + ref.where, 'example'));
+          list.append(item);
+        }
+        if (!(row.paper_refs || []).length) list.append(element('li', t('这次检索的论文里没有说到这里的句子。')));
+      } else if (axis === 'x4') {
+        heading = t('{0}：ZFIN 的注释（来自 {1} 篇论文）', row.cell_type, row.zfin || 0);
+        for (const ref of row.zfin_refs || []) {
+          const item = element('li');
+          item.append(`${ref.anatomy} — ${ref.stages}, ${ref.assay}, `, link(ref.pub, ref.url));
+          list.append(item);
+        }
+        if (!(row.zfin_refs || []).length) list.append(element('li', t('ZFIN 在 ZMAP 的时间范围内没有这里的注释。')));
+      } else if (axis === 'x2') {
+        heading = t('{0}：{1} / {2} 项 ZMAP 研究里被选为 marker', row.cell_type, row.studies, row.studies_total ?? '?');
+        for (const name of row.study_names || []) list.append(element('li', name));
+        list.append(element('li', t('marker 要求在这一类里比其他细胞高很多；有表达但不特异的不算，所以可能是 0 而细胞比例不低。'), 'example'));
+      } else {
+        heading = t('{0}：ZMAP 里 {1}% 的细胞表达，平均 {2}', row.cell_type, (row.share * 100).toFixed(0), row.mean.toFixed(1));
+      }
+      detail.append(close, element('b', heading), list);
+      detail.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    };
+    return Plotly.react(host, traces, size, config).then(() => {
+      host.on('plotly_click', event => {
+        const point = event.points?.[0];
+        if (!point) return;
+        const row = rows.find(r => r.cell_type === point.y);
+        if (row) showDetail(row, point.data.xaxis || 'x');
+      });
+    });
   }
 
   /* ZMAP markers: share of cells expressing each gene inside the type (dot) and outside it (grey), joined by a line.
@@ -920,7 +975,7 @@ const ZmapPlots = (() => {
       x: order.flatMap(i => [chart.frac_out[i], chart.frac_in[i], null]), y: order.flatMap(i => [label(i), label(i), null])};
     const hover = i => t('{0}：类内 {1}，类外 {2}，{3} 项研究支持，综合排名 {4}', chart.genes[i],
       `${Math.round(chart.frac_in[i] * 100)}%`, `${Math.round(chart.frac_out[i] * 100)}%`, chart.support[i], chart.rank[i])
-      + (chart.unique[i] ? t('，只在这一类里是 marker') : '')
+      + (chart.unique[i] ? t('，unique marker：只在这一类里是 marker') : t('，common marker：在其他细胞类型里也是 marker'))
       + (chart.mean ? t('，ZMAP 平均表达 {0}', chart.mean[i].toFixed(2)) : '');
     // Dot size = the gene's mean expression in ZMAP (gene_mean of the marker table; one value per gene).
     const means = chart.mean || [];
@@ -935,8 +990,9 @@ const ZmapPlots = (() => {
         text: picked.map(hover), hovertemplate: '%{text}<extra></extra>', customdata: picked.map(i => chart.genes[i]),
         marker: {size: picked.map(dot), color, line: {color: '#fff', width: 1}}};
     };
-    const traces = [lines, outside, inside(false, t('{0} 中表达的比例', chart.type), '#176453')];
-    if (chart.unique.some(Boolean)) traces.push(inside(true, t('{0} 中表达的比例（只在这一类里是 marker）', chart.type), '#c2410c'));
+    // green: a marker of this type that is also a marker of other types (common); red: of this type only (unique)
+    const traces = [lines, outside, inside(false, 'common marker', '#176453')];
+    if (chart.unique.some(Boolean)) traces.push(inside(true, 'unique marker', '#c2410c'));
     const size = layout(Math.max(320, 26 * n + 110));
     size.margin = {t: 40, r: 24, b: 50, l: 150};
     // Fixed axes: a scroll over the chart must not zoom it into a few stretched rows.

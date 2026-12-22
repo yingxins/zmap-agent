@@ -2468,7 +2468,7 @@ class Handler(BaseHTTPRequestHandler):
             return True
 
         def among():
-            message, _ = lit.among(last["found"], last["request"], text, dialog.genes, last.get("texts"))
+            message, _ = lit.among(last["found"], last["request"], text, dialog.genes, last.get("texts"), last.get("zfin"))
             self.send_json(200, {"message": message, "local_metadata": True, "routing": {**routing, "op": "among"}})
             return True
 
@@ -2591,7 +2591,8 @@ class Handler(BaseHTTPRequestHandler):
         chart = facts.pop("chart", None) if isinstance(facts, dict) else None
         if chart and chart["rows"]:
             comparison = [T("## 和 ZMAP 对照：")]      # the chart shows the three groups; the lists stay for follow-ups
-        dialog.literature_last = {"request": copy.deepcopy(request), "found": found, "texts": texts}
+        dialog.literature_last = {"request": copy.deepcopy(request), "found": found, "texts": texts,
+                                  "zfin": [r for r in zfin_rows or [] if zmap_zfin.in_zmap_time(r)] if zfin_rows else []}
         reply = {"message": lit.report(text, request, found, items, lines, comparison, texts, zfin_line), "local_metadata": True,
                  "routing": {"method": "literature", "op": "result", "source": found["source"], "papers": len(found["papers"]),
                              "evidence": len(items), "summary_lines": len(lines), "fulltexts": len(texts)},

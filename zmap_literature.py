@@ -618,6 +618,8 @@ def evidence(papers, request, texts=None):
 # ───────────────────────────── 3b. open-access full text and figures ─────────────────────────────
 
 FULLTEXT = "https://www.ebi.ac.uk/europepmc/webservices/rest/{0}/fullTextXML"
+NCBI_OAI = "https://www.ncbi.nlm.nih.gov/pmc/oai/oai.cgi?verb=GetRecord&metadataPrefix=pmc&identifier=oai:pubmedcentral.nih.gov:{0}"
+FAILURES = []                # full texts that could not be read in this search (the reply says how many, and why)
 FULLTEXT_PAPERS = 8          # the open-access papers, most relevant first, whose full text is read after a search
 XLINK = "{http://www.w3.org/1999/xlink}href"
 ALI = "{http://www.niso.org/schemas/ali/1.0/}license_ref"
@@ -628,8 +630,24 @@ FETCH_IMAGE = None           # tests: FETCH_IMAGE(url) -> (bytes, content type)
 
 
 def parse_jats(raw):
-    """{"results": [paragraph], "figures": [{"id", "label", "caption", "href"}], "license": text} from JATS XML."""
-    root = ElementTree.fromstring(raw)
+    """{"results": [paragraph], "figures": [{"id", "label", "caption", "href"}], "license": text} from JATS XML
+    (namespaces stripped, so NCBI's OAI copy reads the same as Europe PMC's)."""
+    try:
+        root = ElementTree.fromstring(raw)
+    except ElementTree.ParseError:
+        # HTML entities (&nbsp; &ndash; …) that XML does not define, and a DOCTYPE that would declare them
+        text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+        text = re.sub(r"<!DOCTYPE[^>\[]*(?:\[[^\]]*\])?\s*>", "", text, count=1)
+        text = re.sub(r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)([A-Za-z][A-Za-z0-9]*);",
+                      lambda m: html.escape(html.unescape(m.group(0)), quote=False) if html.unescape(m.group(0)) != m.group(0) else "",
+                      text)
+        root = ElementTree.fromstring(text.encode("utf-8"))
+    for node in root.iter():
+        if isinstance(node.tag, str) and node.tag.startswith("{") and not node.tag.startswith("{http://www.w3.org/1999/xlink"):
+            node.tag = node.tag.split("}", 1)[1]
+    articles = list(root.iter("article"))
+    if articles and root.tag != "article":
+        root = articles[0]                          # the article inside an OAI-PMH envelope
 
     def text(node):
         return clean_text(" ".join(node.itertext())) if node is not None else ""
@@ -669,25 +687,37 @@ def fulltext(paper):
         return None
 
     def fetch():
-        try:
-            return parse_jats(_get(FULLTEXT.format(pmcid)))
-        except LiteratureError as exc:
-            if exc.code in (404, 410):
-                return {"missing": True}          # remembered: no full text for this one
-            raise
+        missing = 0
+        for url in (FULLTEXT.format(pmcid), NCBI_OAI.format(pmcid[3:])):    # Europe PMC, then NCBI PMC's OAI copy
+            try:
+                text = parse_jats(_get(url))
+            except LiteratureError as exc:
+                if exc.code in (404, 410):
+                    missing += 1
+                    continue
+                raise
+            if text["results"] or text["figures"]:
+                return text
+            missing += 1
+        return {"missing": True}                  # remembered: no full text for this one
 
     try:
         value, _ = _cached(json.dumps(["fulltext", pmcid]), fetch)
-    except (LiteratureError, ElementTree.ParseError, ValueError):
+    except (LiteratureError, ElementTree.ParseError, ValueError) as exc:
+        FAILURES.append(f"{pmcid}: {exc}")
         return None
     return None if value.get("missing") else value
 
 
 def read_fulltexts(papers, limit=FULLTEXT_PAPERS):
-    """{paper index: fulltext} for the first ``limit`` open-access papers that have one."""
+    """{paper index: fulltext} for the first ``limit`` open-access papers that have one. Failures are kept in
+    FAILURES; after three in a row the rest are not tried (the service is down or unreachable)."""
+    FAILURES.clear()
     texts = {}
     for index, paper in enumerate(papers):
         if len(texts) >= limit:
+            break
+        if len(FAILURES) >= 3 and not texts:
             break
         if paper.get("pmcid") and paper.get("open_access"):
             text = fulltext(paper)
@@ -917,33 +947,107 @@ NEGATIVE = re.compile(r"(?<![a-z])(?:not|never)\s+(?:be\s+|been\s+)?(?:detected|
                       r"undetectable|(?<![a-z])lacks?\s+(?:\w+\s+)?expression", re.I)
 
 
-def named_types(papers, request, texts=None):
-    """{(level, name): {"pos": papers, "neg": papers}}: ZMAP cell types and tissues named in sentences that describe
-    the gene's expression; "neg" when the sentence says it is not there (「not detected in the notochord」)."""
+# 「expressed in」「expression in / was」「transcripts are restricted to」「detected in」: where it is, not that it
+# was measured (「expression profiling」, 「gene expression analysis」, 「transcription factor」)
+EXPRESSED = re.compile(
+    r"(?<![a-z])(?:express(?:ed|es|ing)?(?:\s+\w+){0,3}?\s+(?:in|within|throughout|at|by)|"
+    r"expression(?:\s+\w+){0,3}?\s+(?:in|within|throughout|was|is|were|are|domains?|pattern|persists)|"
+    r"transcripts?(?:\s+\w+){0,3}?\s+(?:in|are|were|is|was)|mRNAs?\s+(?:in|is|was|are|were)|in\s+situ|"
+    r"detect(?:ed|able)\s+(?:in|within|throughout|at)|(?:restricted|locali[sz]ed|confined|limited)\s+to|enriched\s+in|"
+    r"(?:marks|labels)\s+the)(?![a-z])", re.I)
+ZEBRAFISH_PAPER = re.compile(r"zebrafish|danio|(?<![a-z])fish(?![a-z])", re.I)
+OTHER_SPECIES = re.compile(r"(?<![a-z])(?:human|humans|mouse|mice|murine|patients?|leuka?emi\w*|xenopus|chick(?:en)?|"
+                           r"drosophila|medaka|rat|rats)(?![a-z])", re.I)
+
+
+@lru_cache(maxsize=1)
+def _zmap_names():
+    """[(level, name, pattern)] for every ZMAP cell type and tissue, with the words papers use."""
+    try:
+        from zmap_portal import reference
+
+        descriptor = reference()[0]
+    except Exception:  # noqa: BLE001 — without the portal index only zmap_markers' names are used
+        return []
+    return [(level, name, _type_pattern(name)) for level, key in (("CellType", "cell_types"), ("Tissue", "tissues"))
+            for name in descriptor.get(key, []) if name and name != "未注释"]
+
+
+def places_in(text):
+    """The ZMAP cell types and tissues a text names: zmap_markers' names (Chinese too) and the words papers use
+    (「tail bud」→ tailbud, 「Kupffer's vesicle」→ forerunner_cells); the longest match wins, so 「presomitic
+    mesoderm」 is not also 「mesoderm」."""
     try:
         from zmap_markers import find_types
+
+        owners = set(find_types(text))
     except Exception:  # noqa: BLE001
-        return {}
+        owners = set()
+    spans = [((level, name), match.span()) for level, name, pattern in _zmap_names() for match in [pattern.search(text)] if match]
+    for owner, (start, end) in spans:
+        if not any(s0 <= start and end <= e0 and (e0 - s0) > (end - start) for _, (s0, e0) in spans):
+            owners.add(owner)
+    return owners
+CLAUSES = re.compile(r"\s*(?:;|,?\s+(?:but|whereas|while|although|and\s+not)\s+)")
+NEAR = 40          # characters between the gene and the expression word: 「cdx4 transcripts are restricted to …」
+
+
+def expression_mentions(papers, request, texts=None):
+    """[{"paper", "where", "sentence", "owner", "kind"}]: a ZMAP cell type or tissue named in a clause that says
+    where the gene is (or is not, 「not detected in the notochord」) expressed. Only zebrafish papers; the expression
+    word must be near the gene, so 「the Cdx4 transcription factor … regulators of hindbrain」 does not count; papers
+    about another species (human leukaemia, mouse) are left out."""
     genes = [_gene_pattern(g) for g in request["genes"]]
-    counted = {}
+    # 「the forerunner cells express cdx4」: the place is the subject
+    subject = [re.compile(rf"(?<![a-z])express(?:es|ing)?\s+(?:the\s+)?{re.escape(g)}(?![A-Za-z0-9])", re.I) for g in request["genes"]]
+    found = []
     for index, paper in enumerate(papers):
-        seen = {}
-        every = sentences(paper["title"] + ". ") + [s for _, found in sources_of(paper, (texts or {}).get(index)) for s in found]
-        for sentence in every:
-            if genes and not any(p.search(sentence) for p in genes):
-                continue
-            if not EXPRESSION.search(sentence):
-                continue                                 # 「somites fail to form」 is a phenotype, not where it is expressed
-            # 「persists in the spinal cord progenitors but is absent from the notochord」: the negation is read
-            # clause by clause, so only the notochord counts as "not expressed"
-            for clause in re.split(r"\s*(?:;|,?\s+(?:but|whereas|while|although|and\s+not)\s+)", sentence):
-                kind = "neg" if NEGATIVE.search(clause) else "pos"
-                for owner in find_types(clause):
-                    if seen.get(owner) != "pos":
-                        seen[owner] = kind
-        for owner, kind in seen.items():
-            counted.setdefault(owner, {"pos": 0, "neg": 0})[kind] += 1
+        words = paper["title"] + " " + paper["abstract"]
+        if OTHER_SPECIES.search(words) and not ZEBRAFISH_PAPER.search(words):
+            continue                                  # a paper about another species (it names zebrafish only in the body)
+        for where, group in [(T("标题"), sentences(paper["title"] + ". "))] + sources_of(paper, (texts or {}).get(index)):
+            for sentence in group:
+                for clause in CLAUSES.split(sentence):
+                    gene_at = [m.start() for p in genes for m in p.finditer(clause)]
+                    if genes and not gene_at:
+                        continue
+                    if not any(abs(m.start() - g) <= NEAR for m in EXPRESSED.finditer(clause) for g in (gene_at or [0])) \
+                            and not any(p.search(clause) for p in subject):
+                        continue
+                    kind = "neg" if NEGATIVE.search(clause) else "pos"
+                    for owner in places_in(clause):
+                        found.append({"paper": index, "where": where, "sentence": sentence, "owner": owner, "kind": kind})
+    return found
+
+
+def named_types(papers, request, texts=None, mentions=None):
+    """{(level, name): {"pos": papers, "neg": papers}} from expression_mentions; a paper that says both counts as
+    "pos"."""
+    per_paper = {}
+    for item in mentions if mentions is not None else expression_mentions(papers, request, texts):
+        key = (item["paper"], item["owner"])
+        if per_paper.get(key) != "pos":
+            per_paper[key] = item["kind"]
+    counted = {}
+    for (_, owner), kind in per_paper.items():
+        counted.setdefault(owner, {"pos": 0, "neg": 0})[kind] += 1
     return counted
+
+
+def same_place(owner):
+    """The ZMAP names that stand for the same place: a cell type with its tissue, a tissue with its cell types."""
+    level, name = owner
+    names = {name}
+    try:
+        members = tissue_members()
+    except Exception:  # noqa: BLE001
+        members = {}
+    for tissue, cells in members.items():
+        if level == "Tissue" and tissue == name:
+            names.update(cells)
+        if level == "CellType" and name in cells:
+            names.add(tissue)
+    return names
 
 
 def marker_support(gene):
@@ -961,7 +1065,7 @@ def marker_support(gene):
     return support, totals
 
 
-def compare(gene, papers, request, distribution, texts=None, zfin=None):
+def compare(gene, papers, request, distribution, texts=None, zfin=None):  # noqa: C901
     """ZMAP's dot plot for ``gene`` against the cell types the abstracts say do or do not express it, in three parts:
     agree / expressed in ZMAP but not found in the abstracts / in the abstracts but not expressed in ZMAP. A cell
     type counts as expressing in ZMAP when ≥30% of its cells do (the dot plot's dot size)."""
@@ -976,11 +1080,12 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):
 
     expressing = sorted((n for n in row_of if share(n) >= MODERATE and row_of[n]["n_cells"] >= 20),
                         key=lambda n: (-share(n), -row_of[n]["mean_display_log_tpm"]))
-    named = named_types(papers, request, texts)
+    mentions = expression_mentions(papers, request, texts)
+    named = named_types(papers, request, texts, mentions)
     zfin_named = {}
-    if zfin:                                      # ZFIN's curated annotations count as the literature saying "expressed"
-        from zmap_zfin import zmap_cells
+    from zmap_zfin import zmap_cells
 
+    if zfin:                                      # ZFIN's curated annotations count as the literature saying "expressed"
         zfin_named = zmap_cells(zfin)
         for owner, pubs in zfin_named.items():
             named.setdefault(owner, {"pos": 0, "neg": 0})
@@ -1022,25 +1127,53 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):
     facts = {"agree": [line.split(" — ")[0].lstrip("· ") for line in agree],
              "zmap_only": [line.split(" — ")[0].lstrip("· ") for line in zmap_only],
              "papers_only": [line.split(" — ")[0].lstrip("· ") for line in papers_only]}
-    counts = {}
-    for (level, name), c in named.items():
-        cell = best_cell(level, name)
-        if cell is not None:
-            seen_counts = counts.setdefault(cell, {"pos": 0, "neg": 0})
-            seen_counts["pos"] = max(seen_counts["pos"], c["pos"])
-            seen_counts["neg"] = max(seen_counts["neg"], c["neg"])
-    zfin_pubs = {}
-    for (level, name), pubs in zfin_named.items():
-        cell = best_cell(level, name)
-        if cell is not None:
-            zfin_pubs.setdefault(cell, set()).update(pubs)
+    counts, cited = {}, {}           # per ZMAP cell type: papers saying expressed / not, and what each says
+    for item in mentions:
+        cell = best_cell(*item["owner"])
+        if cell is None:
+            continue
+        papers_here = cited.setdefault(cell, {})
+        entry = papers_here.setdefault(item["paper"], {"kind": item["kind"], "where": item["where"], "sentence": item["sentence"]})
+        if item["kind"] == "pos" and entry["kind"] != "pos":
+            entry.update(kind="pos", where=item["where"], sentence=item["sentence"])
+    for cell, papers_here in cited.items():
+        counts[cell] = {"pos": sum(1 for e in papers_here.values() if e["kind"] == "pos"),
+                        "neg": sum(1 for e in papers_here.values() if e["kind"] == "neg")}
+    zfin_pubs, zfin_rows = {}, {}
+    for row in zfin or []:
+        for (level, name) in zmap_cells([row]):
+            cell = best_cell(level, name)
+            if cell is not None:
+                zfin_pubs.setdefault(cell, set()).add(row["publication"])
+                zfin_rows.setdefault(cell, []).append(row)
+
+    def paper_refs(cell):
+        out = []
+        for index, entry in sorted((cited.get(cell) or {}).items(), key=lambda item: item[1]["kind"] != "pos"):
+            paper = papers[index]
+            out.append({"ref": ref_of(paper), "url": paper["url"], "title": paper["title"], "year": paper.get("year", ""),
+                        "number": index + 1, "kind": entry["kind"], "where": entry["where"], "sentence": entry["sentence"][:400]})
+        return out[:10]
+
+    def zfin_refs(cell):
+        from zmap_zfin import anatomy
+
+        out, seen = [], set()
+        for row in zfin_rows.get(cell, []):
+            key = (anatomy(row), row["start"], row["end"], row["publication"])
+            if key not in seen:
+                seen.add(key)
+                out.append({"anatomy": anatomy(row), "stages": f"{row['start']} → {row['end']}", "assay": row["assay"],
+                            "pub": row["publication"], "url": f"https://zfin.org/{row['publication']}"})
+        return out[:12]
+
     support, totals = marker_support(gene)
     rows = [{"cell_type": cell, "category": category, "share": round(share(cell), 4),
              "mean": round(row_of[cell]["mean_display_log_tpm"], 2),
              "studies": len(support.get(cell, [])), "studies_total": totals.get(cell),
              "study_names": support.get(cell, []),
              "positive": counts.get(cell, {}).get("pos", 0), "negative": counts.get(cell, {}).get("neg", 0),
-             "zfin": len(zfin_pubs.get(cell, ()))}
+             "zfin": len(zfin_pubs.get(cell, ())), "paper_refs": paper_refs(cell), "zfin_refs": zfin_refs(cell)}
             for category in ("agree", "zmap_only", "papers_only") for cell in sorted(facts[category], key=lambda c: -share(c))]
     facts["chart"] = {"kind": "literature_compare", "title": T("{0} · ZMAP 和文献", gene), "gene": gene,
                       "source": T("ZMAP 参考图谱（官网 2D Portal）") + " · Europe PMC / PubMed",
@@ -1048,7 +1181,7 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):
                       "rows": rows, "categories": titles, "studies_all": totals.get(None), "zfin": bool(zfin), "threshold": MODERATE, "papers": len(papers),
                       "reading": T("从左到右：ZMAP 里表达 {0} 的细胞比例，虚线是 30%；ZMAP 的研究里 {0} 在几项研究中是这个细胞类型的 marker；"
                                    "说这里有表达（实心）或没有表达（空心）的论文数，来自摘要和读到的全文。颜色是分组。", gene)
-                      + (T("最右：ZFIN 注释里这个部位有表达的论文数。") if zfin else "")}
+                      + (T("最右：ZFIN 注释里这个部位有表达的论文数。") if zfin else "") + T("点击任一个点，可以看是哪几篇论文或哪些注释。")}
     return lines, facts
 
 
@@ -1114,6 +1247,8 @@ def report(question, request, found, items, lines, comparison, texts=None, zfin_
             (T("共 {0:,} 篇符合，全部 {1} 篇都读了；其中 {2} 篇里有直接相关的句子。", found["hits"], len(papers), len(shown))
              if len(papers) >= found["hits"] else
              T("共 {0:,} 篇符合，读了相关度最高的 {1} 篇；其中 {2} 篇里有直接相关的句子。", found["hits"], len(papers), len(shown)))]
+    if FAILURES:
+        head.append(T("（有 {0} 篇开放获取论文的全文没能读到：{1}）", len(FAILURES), FAILURES[0]))
     if texts:
         figures = sum(1 for t in texts.values() for f in t["figures"] if f.get("href"))
         head.append(T("其中 {0} 篇开放获取的论文读了全文（结果部分和图注），共 {1} 张图；说「看图」或「第 1 篇的图」可以直接看。",
@@ -1168,28 +1303,44 @@ def asks_among(text):
     return bool(AMONG.search(text))
 
 
-def among(found, request, text, genes, texts=None):
-    """「哪两篇论文显示 cdx4 在 hindbrain 上有表达」: the papers of the last search whose title or abstract has a
-    sentence naming what this message names (its genes, else the last search's, and its cell types / conditions)."""
+def among(found, request, text, genes, texts=None, zfin=None):
+    """「哪两篇论文显示 cdx4 在 hindbrain 上有表达」: the papers of the last search that say so. With a cell type or
+    tissue in the message, the same reading as the comparison chart (expression_mentions, the place or its
+    tissue / cell types), so a count in the chart and this list agree; then ZFIN's annotations of that place."""
     asked_genes = _genes(text, genes) or request["genes"]
     types = _types(text)
     conditions = [label for label in _conditions(text)]
-    gene_patterns = [_gene_pattern(g) for g in asked_genes]
-    type_patterns = [_type_pattern(name) for _, name in types]
-    condition_patterns = [re.compile(pattern, re.I) for _, label, _, pattern in CONDITIONS if label in conditions]
+    papers = found.get("papers") or []
     hits = []
-    for index, paper in enumerate(found.get("papers") or []):
-        candidates = [(T("标题"), s) for s in sentences(paper["title"] + ". ")] + \
-            [(where, s) for where, found_sentences in sources_of(paper, (texts or {}).get(index)) for s in found_sentences]
-        matched = [(where, sentence) for where, sentence in candidates
-                   if (not gene_patterns or any(p.search(sentence) for p in gene_patterns))
-                   and all(p.search(sentence) for p in type_patterns + condition_patterns)]
-        if matched:
-            hits.append((index, matched[:3]))
+    if types:
+        places = set().union(*(same_place(tuple(owner)) for owner in types))
+        sub_request = dict(request, genes=asked_genes)
+        by_paper = {}
+        for item in expression_mentions(papers, sub_request, texts):
+            if item["owner"][1] in places:
+                entry = by_paper.setdefault(item["paper"], [])
+                mark = item["where"] if item["kind"] == "pos" else T("{0} · 说没有表达", item["where"])
+                if (mark, item["sentence"]) not in entry:
+                    entry.append((mark, item["sentence"]))
+        hits = [(index, matched[:3]) for index, matched in sorted(by_paper.items())]
+    else:
+        gene_patterns = [_gene_pattern(g) for g in asked_genes]
+        condition_patterns = [re.compile(pattern, re.I) for _, label, _, pattern in CONDITIONS if label in conditions]
+        for index, paper in enumerate(papers):
+            candidates = [(T("标题"), s) for s in sentences(paper["title"] + ". ")] + \
+                [(where, s) for where, group in sources_of(paper, (texts or {}).get(index)) for s in group]
+            matched = [(where, sentence) for where, sentence in candidates
+                       if (not gene_patterns or any(p.search(sentence) for p in gene_patterns))
+                       and all(p.search(sentence) for p in condition_patterns)]
+            if matched:
+                hits.append((index, matched[:3]))
     focus = " + ".join(asked_genes + [n for _, n in types] + conditions)
-    lines = [T("在上一次检索的 {0} 篇论文里，有句子同时提到 {1} 的有 {2} 篇：", len(found.get("papers") or []), focus, len(hits))]
+    head = (T("在上一次检索的 {0} 篇论文里，说 {1} 在 {2} 有（或没有）表达的有 {3} 篇：", len(papers), " + ".join(asked_genes),
+              _sep().join(n for _, n in types), len(hits)) if types else
+            T("在上一次检索的 {0} 篇论文里，有句子同时提到 {1} 的有 {2} 篇：", len(papers), focus, len(hits)))
+    lines = [head]
     for index, matched in hits:
-        paper = found["papers"][index]
+        paper = papers[index]
         # the paper's title as a bold heading with its link, then what it says underneath
         lines.append(f"### {paper['title'].rstrip('.')} — {link_of(paper)}")
         first = paper["authors"].split(",")[0].strip().rstrip(".") if paper["authors"] else ""
@@ -1197,7 +1348,22 @@ def among(found, request, text, genes, texts=None):
         lines.append(" · ".join(x for x in (who, paper["journal"], paper["year"]) if x))
         lines += [f"· “{sentence}” [[{where}]]" for where, sentence in matched]
     if not hits:
-        lines.append(T("没有。看了标题、摘要和读到的全文；可以说「搜 {0} 的文献」重新检索。", focus))
+        lines.append(T("这次检索的论文里没有。看了标题、摘要和读到的全文。"))
+    if types and zfin:                             # ZFIN's curated annotations of the same place
+        from zmap_zfin import anatomy, zmap_cells
+
+        places = set().union(*(same_place(tuple(owner)) for owner in types))
+        rows = [row for row in zfin if any(name in places for _, name in zmap_cells([row]))]
+        if rows:
+            lines.append(T("### ZFIN 的注释（{0} 条，来自 {1} 篇论文）", len(rows), len({r["publication"] for r in rows})))
+            seen = set()
+            for row in rows:
+                key = (anatomy(row), row["start"], row["end"], row["publication"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                lines.append(f"· {anatomy(row)} — {row['start']} → {row['end']}, {row['assay']}, "
+                             f"[{row['publication']}](https://zfin.org/{row['publication']})")
     return "\n".join(lines), [index for index, _ in hits]
 
 

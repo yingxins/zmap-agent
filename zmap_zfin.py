@@ -174,37 +174,14 @@ def _hours(value):
     return f"{value:g}"
 
 
-@lru_cache(maxsize=1)
-def _zmap_names():
-    """[(level, name, pattern)] for every ZMAP cell type and tissue, with the words papers use (zmap_literature)."""
-    try:
-        from zmap_literature import _type_pattern
-        from zmap_portal import reference
-
-        descriptor = reference()[0]
-    except Exception:  # noqa: BLE001 — without the portal index only zmap_markers' names are used
-        return []
-    return [(level, name, _type_pattern(name)) for level, key in (("CellType", "cell_types"), ("Tissue", "tissues"))
-            for name in descriptor.get(key, []) if name and name != "未注释"]
-
-
 def zmap_cells(rows):
-    """{ZMAP cell type or tissue (level, name): set of publications} from the annotations' anatomy names
-    (「tail bud」→ tailbud, 「Kupffer's vesicle」→ forerunner_cells)."""
-    try:
-        from zmap_markers import find_types
-    except Exception:  # noqa: BLE001
-        find_types = None
+    """{ZMAP cell type or tissue (level, name): set of publications} from the annotations' anatomy names, read as
+    the literature sentences are (zmap_literature.places_in)."""
+    from zmap_literature import places_in
+
     named = {}
     for row in rows:
-        words = anatomy(row).replace("/", " ")
-        owners = set(find_types(words)) if find_types else set()
-        spans = [((level, name), match.span()) for level, name, pattern in _zmap_names()
-                 for match in [pattern.search(words)] if match]
-        for owner, (start, end) in spans:      # 「presomitic mesoderm」 is not also 「mesoderm」
-            if not any(s <= start and end <= e and (e - s) > (end - start) for _, (s, e) in spans):
-                owners.add(owner)
-        for owner in owners:
+        for owner in places_in(anatomy(row).replace("/", " ")):
             named.setdefault(owner, set()).add(row["publication"])
     return named
 
