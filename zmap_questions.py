@@ -142,6 +142,20 @@ def _preprocess(value, text):
         return True
 
 
+def _literature(value, text):
+    import copy
+
+    from zmap_dialog import load_indexes
+    from zmap_harmony import CANCEL, CONFIRM
+    from zmap_lexicon import normalized
+    from zmap_literature import update
+
+    lower = normalized(text)
+    if CONFIRM.search(lower) or CANCEL.search(lower) or re.fullmatch(r"\s*(?:搜吧|搜|搜索|开始搜|search|go ahead)\s*[。.!！]?\s*", text, re.I):
+        return True
+    return update(copy.deepcopy(value), text, load_indexes()[0])
+
+
 def _save(value, text):
     from zmap_dialog import save_answer
 
@@ -185,6 +199,7 @@ QUESTIONS = (
     Question("pending_harmony", _harmony),
     Question("pending_differential", _differential),
     Question("pending_preprocess", _preprocess),
+    Question("pending_literature", _literature, blocking=False),
     Question("pending_save", _save, blocking=False),
     Question("pending_intent", _intent),
     Question("pending_which", _which, remembered=False),

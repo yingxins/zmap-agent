@@ -1,0 +1,70 @@
+{
+ "version": "6.9",
+ "hitCount": 57,
+ "nextCursorMark": "AoE",
+ "request": {},
+ "resultList": {
+  "result": [
+   {
+    "id": "90000001",
+    "source": "MED",
+    "pmid": "90000001",
+    "pmcid": "PMC9000001",
+    "doi": "10.0000/test.1",
+    "title": "Caudal genes in the <i>zebrafish</i> tail bud (test fixture)",
+    "authorString": "Doe J, Roe R, Poe P.",
+    "journalInfo": {
+     "journal": {
+      "title": "Test Development"
+     }
+    },
+    "pubYear": "2008",
+    "isOpenAccess": "Y",
+    "abstractText": "<h4>Background</h4>Posterior body formation needs caudal genes. Here we show that <i>cdx4</i> is expressed in the tail bud and the posterior presomitic mesoderm from 10 hpf. In cdx4 mutants, 12 posterior somites fail to form. Expression of cdx4 was not detected in the notochord."
+   },
+   {
+    "id": "90000002",
+    "source": "MED",
+    "pmid": "90000002",
+    "doi": "10.0000/test.2",
+    "title": "Retinoic acid restricts cdx4 (test fixture)",
+    "authorString": "Lee K.",
+    "journalInfo": {
+     "journal": {
+      "title": "Test Biology"
+     }
+    },
+    "pubYear": "2015",
+    "isOpenAccess": "N",
+    "abstractText": "Retinoic acid (RA) signaling shapes the trunk. We found that RA treatment reduced cdx4 expression in the tailbud, e.g. after 4 hours. Hox genes were also affected. Our data place cdx4 downstream of RA."
+   },
+   {
+    "id": "PPR900003",
+    "source": "PPR",
+    "doi": "10.1101/test.3",
+    "title": "Single-cell atlas of the forerunner cells (test fixture)",
+    "authorString": "Kim A, Park B.",
+    "bookOrReportDetails": {
+     "publisher": "bioRxiv"
+    },
+    "pubYear": "2023",
+    "isOpenAccess": "Y",
+    "abstractText": "We profiled Kupffer's vesicle precursors. The forerunner cells express cdx4 together with sox32. Lineage tracing confirmed their fate."
+   },
+   {
+    "id": "90000004",
+    "source": "MED",
+    "pmid": "90000004",
+    "title": "A paper about something else (test fixture)",
+    "authorString": "Nobody N.",
+    "journalInfo": {
+     "journal": {
+      "title": "Test Journal"
+     }
+    },
+    "pubYear": "2001",
+    "abstractText": "This abstract never names the gene of interest."
+   }
+  ]
+ }
+}

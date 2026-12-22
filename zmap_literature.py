@@ -1,0 +1,868 @@
+"""What published papers say, next to what ZMAP shows (「cdx4 在尾芽的表达，文献怎么说」).
+
+Only free literature databases, no key and no paid web search:
+
+* Europe PMC (REST, no key): abstracts of PubMed, PMC and preprints (bioRxiv …) in one index — the main source;
+* PubMed E-utilities (no key): the fallback when Europe PMC does not answer.
+
+What leaves this computer is the search query only (gene, tissue and condition words), never the user's data. The
+query is shown and confirmed before it is sent. Answers are cached in cache/literature/ for 30 days.
+
+The steps, and which of them use a model:
+
+1. ``parse``      – the request from the message, no model: genes (the ZMAP gene list), ZMAP cell types and tissues
+                     (zmap_markers, Chinese names included), conditions (RA, mutant, morpholino …), years, preprints.
+2. ``search``     – Europe PMC, else PubMed; cached.
+3. ``evidence``   – abstract sentences that name the gene (and the tissue / condition), ranked by rule, at most two
+                     per paper. Nothing is paraphrased here: these are the papers' own sentences.
+4. ``summarize``  – the local model writes a few lines from those sentences only; each line must cite the sentences
+                     it uses, and a line whose numbers or genes are not in what it cites is dropped.
+5. ``compare``    – ZMAP's mean expression by cell type (the ZMAP portal) against the cell types and tissues the
+                     abstracts name: agree / named only in papers / high in ZMAP but not named in these abstracts.
+"""
+
+import copy
+import hashlib
+import html
+import json
+import re
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from functools import lru_cache
+from pathlib import Path
+from xml.etree import ElementTree
+
+from zmap_i18n import T, current as language
+
+ROOT = Path(__file__).resolve().parent
+CACHE = ROOT / "cache" / "literature"
+TTL = 30 * 86400
+EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+ESEARCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+EFETCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
+AGENT = "zmap-agent/1.0 (https://github.com/yingxins/zmap-agent)"
+TIMEOUT = 20
+MIN_INTERVAL = 0.4          # seconds between two calls to the same host (both ask for ≤3 requests a second)
+DEFAULT_SIZE = 20
+MAX_SIZE = 50
+MAX_EVIDENCE = 8
+PER_PAPER = 2
+FETCH = None                # tests: FETCH(url) -> bytes instead of the network
+
+
+class LiteratureError(Exception):
+    pass
+
+
+WANTS = re.compile(
+    r"文献|论文|(?:之前|以前|已有|已经有|别人|其他人|前人)的?(?:研究|工作|报道|文章)|已发表|发表过|有没有(?:人)?(?:报道|研究)过|报道过|"
+    r"pubmed|europe\s*pmc|"
+    r"(?<![a-z])(?:papers?|literature|publications?|published|previous(?:ly)?\s+(?:stud(?:y|ies)|work|reports?|reported)|"
+    r"prior\s+(?:stud(?:y|ies)|work)|been\s+reported|reported\s+(?:in|before)|citations?|articles?\s+(?:on|about))(?![a-z])",
+    re.I)
+PAPER_NUMBER = re.compile(r"第\s*([1-9]\d?|[一二三四五六七八九十])\s*篇|(?<![a-z])(?:paper|article|reference|ref)\s*#?\s*([1-9]\d?)(?![0-9])|"
+                          r"^\s*#\s*([1-9]\d?)\s*$|(?<![a-z])(?:the\s+)?(first|second|third|fourth|fifth)\s+(?:paper|article|one)",
+                          re.I)
+CHINESE_DIGITS = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5}
+
+ORGANISM = '(zebrafish OR "danio rerio")'
+ZEBRAFISH = re.compile(r"斑马鱼|zebrafish|danio", re.I)
+
+# Conditions and methods → (label, Europe PMC term, sentence pattern for ranking)
+CONDITIONS = (
+    (r"视黄酸|(?-i:(?<![A-Za-z])RA(?![A-Za-z]))|retinoic\s+acid", "RA", '"retinoic acid"',
+     r"retinoic acid|(?-i:(?<![A-Za-z])RA(?![A-Za-z]))"),
+    (r"突变体|突变|mutant|mutation", "mutant", "mutant*", r"mutant|mutation"),
+    (r"敲低|吗啉|morpholino|knock\s*-?\s*down|morphant", "knockdown", "(morpholino OR knockdown OR morphant)",
+     r"morpholino|knock-?down|morphant"),
+    (r"敲除|crispr|knock\s*-?\s*out", "knockout", "(CRISPR OR knockout)", r"crispr|knock-?out"),
+    (r"再生|regenerat", "regeneration", "regenerat*", r"regenerat"),
+    (r"过表达|overexpress", "overexpression", "overexpress*", r"overexpress"),
+    (r"(?<![a-z])wnt", "Wnt", "Wnt", r"(?<![a-z])wnt"),
+    (r"(?<![a-z])fgf", "Fgf", "Fgf", r"(?<![a-z])fgf"),
+    (r"(?<![a-z])bmp", "Bmp", "Bmp", r"(?<![a-z])bmp"),
+    (r"(?<![a-z])notch", "Notch", "Notch", r"(?<![a-z])notch"),
+    (r"(?<![a-z])shh(?![a-z])|hedgehog", "Hedgehog", "(Hedgehog OR Shh)", r"hedgehog|(?<![a-z])shh(?![a-z])"),
+    (r"单细胞|single[\s-]*cell|scrna", "single-cell", '("single-cell" OR "single cell" OR scRNA-seq)', r"single[ -]cell|scrna"),
+    (r"原位杂交|in\s+situ|(?<![a-z])wish(?![a-z])", "in situ", '"in situ"', r"in situ"),
+    (r"谱系|lineage|fate\s+map", "lineage", "(lineage OR \"fate map*\")", r"lineage|fate map"),
+)
+STAGES = (   # ranking only: an AND on a stage would drop most papers, which rarely name it in the abstract
+    (r"卵裂|cleavage", "cleavage"), (r"囊胚|blastula", "blastula"), (r"原肠|gastrul", "gastrula"),
+    (r"体节期|somitogenesis|segmentation", "somitogenesis"), (r"咽囊期|pharyngula", "pharyngula"),
+    (r"孵化|hatching", "hatching"), (r"幼鱼|幼体|仔鱼|larva", "larva"), (r"成鱼|adult", "adult"),
+)
+EXPRESSION = re.compile(r"express|transcript|in situ|detected|restricted|marker|enriched|localized|domain|"
+                        r"up-?regulat|down-?regulat|reporter|labell?ed", re.I)
+SYNONYMS = {     # ZMAP names → what papers write
+    "tailbud": ('"tail bud"', "tailbud"), "presomitic_meso": ('"presomitic mesoderm"', "PSM"),
+    "somites": ("somite*",), "notochord": ("notochord",), "neural_crest": ('"neural crest"',),
+    "neural_crest_progenitor": ('"neural crest"',), "forerunner_cells": ('"forerunner cells"', '"Kupffer\'s vesicle"'),
+    "adaxial": ('"adaxial cells"',), "hatching_gland": ('"hatching gland"',), "lateral_plate": ('"lateral plate mesoderm"',),
+    "lateral_plate_progenitor": ('"lateral plate mesoderm"',), "intermediate_meso": ('"intermediate mesoderm"', "pronephr*"),
+    "axial_meso": ('"axial mesoderm"', "notochord", '"prechordal plate"'), "spinal_cord": ('"spinal cord"',),
+    "hematopoietic": ("hematopoie*", "haematopoie*", "blood"), "endothelial": ("endotheli*", "vascul*"),
+    "heart": ("heart", "cardiac", "myocardi*"), "eye": ("eye", "retina*"), "muscle": ("muscle", "myotome"),
+    "epidermis": ("epidermis", "epidermal"), "placodes": ("placode*",), "fin_bud": ('"fin bud"', '"pectoral fin"'),
+}
+STOPWORDS = {"what", "does", "the", "about", "say", "says", "paper", "papers", "literature", "published", "previous",
+             "studies", "study", "work", "reported", "report", "reports", "and", "for", "with", "from", "that", "this",
+             "have", "has", "been", "any", "there", "are", "was", "were", "how", "zmap", "gene", "genes", "expression",
+             "expressed", "show", "find", "search", "look", "pubmed", "articles", "article", "publication", "publications",
+             "prior", "since", "after", "before", "only", "years", "year", "last", "past", "preprints", "preprint",
+             "into", "which", "where", "when", "who", "why", "can", "you", "tell", "me", "please", "of", "in", "on",
+             "is", "it", "its", "do", "did", "they", "say", "said", "citations", "citation", "zebrafish", "danio",
+             "rerio", "compare", "compared", "agree", "with", "versus", "europe", "pmc", "cell", "cells", "type", "types"}
+
+
+# ───────────────────────────── 1. the request ─────────────────────────────
+
+def wants_literature(text):
+    return bool(WANTS.search(text))
+
+
+def paper_number(text):
+    match = PAPER_NUMBER.search(text)
+    if not match:
+        return None
+    value = next(group for group in match.groups() if group)
+    if value.casefold() in ORDINALS:
+        return ORDINALS[value.casefold()]
+    return CHINESE_DIGITS.get(value) or int(value)
+
+
+def _genes(text, genes):
+    """Gene symbols named in the text (genes: lower-case token → symbol, as zmap_dialog.load_indexes gives)."""
+    from zmap_dialog import SKIP_WORDS
+
+    text = re.sub(r"\b([A-Za-z]{2,7})\s+(\d+)\s*([A-Za-z]?)\b", r"\1\2\3", text)
+    found = []
+    for token in re.findall(r"[A-Za-z][A-Za-z0-9_.:-]*", text):
+        key = token.casefold().rstrip(".:")
+        symbol = (genes or {}).get(key)
+        if symbol and key not in SKIP_WORDS and key not in STOPWORDS and len(key) >= 2 and symbol not in found \
+                and not re.fullmatch(r"RA|ra", token):
+            found.append(symbol)
+    return found
+
+
+def _types(text):
+    try:
+        from zmap_markers import find_types
+
+        return [list(owner) for owner in find_types(text)]
+    except Exception:  # noqa: BLE001 — without the marker tables there are no cell-type words
+        return []
+
+
+def _conditions(text):
+    return [label for pattern, label, _, _ in CONDITIONS if re.search(pattern, text, re.I)]
+
+
+def _years(text, now=None):
+    year = now or time.localtime().tm_year
+    since = until = None
+    match = re.search(r"((?:19|20)\d{2})\s*年?\s*(?:以后|之后|以来|后|起|至今)|(?<![a-z])(?:since|after|from)\s+((?:19|20)\d{2})", text, re.I)
+    if match:
+        since = int(match[1] or match[2]) + (1 if re.search(r"after", match[0], re.I) else 0)
+    match = re.search(r"最近\s*(\d{1,2}|[一二三四五六七八九十])\s*年|(?<![a-z])(?:last|past)\s+(\d{1,2})\s+years?", text, re.I)
+    if match:
+        count = CHINESE_DIGITS.get(match[1]) if match[1] in CHINESE_DIGITS else int(match[1] or match[2])
+        since = year - count + 1
+    match = re.search(r"((?:19|20)\d{2})\s*年?\s*(?:以前|之前)|(?<![a-z])(?:before|until)\s+((?:19|20)\d{2})", text, re.I)
+    if match:
+        until = int(match[1] or match[2]) - (1 if re.search(r"before|以前|之前", match[0], re.I) else 0)
+    return since, until
+
+
+def _preprints(text):
+    if re.search(r"不要预印本|不含预印本|去掉预印本|只要?正式发表|同行评审|no\s+preprints?|without\s+preprints?|"
+                 r"peer[\s-]*reviewed(?:\s+only)?|exclude\s+preprints?", text, re.I):
+        return False
+    if re.search(r"(?:包括|加上|要|含)预印本|(?:include|with)\s+preprints?", text, re.I):
+        return True
+    return None
+
+
+def _size(text):
+    match = re.search(r"(\d{1,3})\s*篇|(?<![a-z])(?:top|first)\s+(\d{1,3})(?![0-9])|(\d{1,3})\s+(?:papers|articles|results)", text, re.I)
+    if not match:
+        return None
+    return max(5, min(MAX_SIZE, int(next(g for g in match.groups() if g))))
+
+
+def _phrases(text):
+    found = []
+    for groups in re.findall(r"[\"“]([^\"”]{2,60})[\"”]|「([^」]{2,60})」", text):
+        phrase = (groups[0] or groups[1]).strip()
+        if phrase and phrase.isascii():
+            found.append(phrase)
+    return found
+
+
+def _free_words(text, genes, types):
+    """English words that are none of the above (「Harmony 的原始文献」 → Harmony); stop words dropped."""
+    named = {g.casefold() for g in genes} | {n.replace("_", " ").casefold() for _, n in types}
+    words = []
+    for word in re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", re.sub(r"[\"“][^\"”]*[\"”]", " ", text)):
+        lower = word.casefold()
+        if lower in STOPWORDS or lower in named or any(lower in n.split() for n in named):
+            continue
+        if any(re.search(pattern, word, re.I) for pattern, *_ in CONDITIONS) or re.fullmatch(r"\d+hpf", lower):
+            continue
+        if lower not in (w.casefold() for w in words):
+            words.append(word)
+    return words[:4]
+
+
+def parse(text, genes, fallback_gene=None):
+    """The request in this message. ``fallback_gene``: the gene of the last answer (「文献里怎么说」 after cdx4)."""
+    found_genes = _genes(text, genes)
+    types = _types(text)
+    if not found_genes and fallback_gene:
+        found_genes = [fallback_gene]
+    since, until = _years(text)
+    request = {"genes": found_genes[:3], "types": types[:4], "conditions": _conditions(text),
+               "stages": [label for pattern, label in STAGES if re.search(pattern, text, re.I)],
+               "phrases": _phrases(text), "words": [], "since": since, "until": until,
+               "preprints": _preprints(text) is not False, "size": _size(text) or DEFAULT_SIZE,
+               "zebrafish": True}
+    if not (request["genes"] or request["types"] or request["phrases"] or request["conditions"]):
+        request["words"] = _free_words(text, found_genes, types)
+        request["zebrafish"] = bool(ZEBRAFISH.search(text))
+    return request
+
+
+def empty(request):
+    return not any(request.get(key) for key in ("genes", "types", "phrases", "conditions", "words"))
+
+
+ADD = re.compile(r"^\s*(?:再)?(?:加上|加入|加|添加|还要|也要|也看|再看)\s*|^\s*(?:also|add|plus|include)\s+", re.I)
+DROP = re.compile(r"^\s*(?:去掉|删掉|不要|不看|拿掉|去除)\s*|^\s*(?:remove|drop|without|exclude|no)\s+", re.I)
+
+
+def update(request, text, genes):
+    """A change to a request before it is sent (「加上 RA」「只看 2015 年以后」「去掉尾芽」「不要预印本」「30 篇」);
+    True if something changed."""
+    before = json.dumps(request, sort_keys=True)
+    since, until = _years(text)
+    if since:
+        request["since"] = since
+    if until:
+        request["until"] = until
+    if re.search(r"不限(?:年份|时间)|所有年份|any\s+year|all\s+years", text, re.I):
+        request["since"] = request["until"] = None
+    preprints = _preprints(text)
+    if preprints is not None:
+        request["preprints"] = preprints
+    size = _size(text)
+    if size:
+        request["size"] = size
+    drop = DROP.search(text) and not re.search(r"预印本|preprint", text, re.I)
+    body = DROP.sub("", ADD.sub("", text)) if (drop or ADD.search(text)) else text
+    if drop:
+        lowered = body.casefold()
+        request["genes"] = [g for g in request["genes"] if g.casefold() not in lowered]
+        removed = {tuple(t) for t in _types(body)}
+        request["types"] = [t for t in request["types"] if tuple(t) not in removed
+                            and t[1].replace("_", " ").casefold() not in lowered]
+        removed_conditions = set(_conditions(body))
+        request["conditions"] = [c for c in request["conditions"] if c not in removed_conditions and c.casefold() not in lowered]
+        request["phrases"] = [p for p in request["phrases"] if p.casefold() not in lowered]
+        request["words"] = [w for w in request["words"] if w.casefold() not in lowered]
+        request["stages"] = [s for s in request["stages"] if s not in {label for pattern, label in STAGES if re.search(pattern, body, re.I)}]
+    elif ADD.search(text) or since is None and until is None and preprints is None and size is None:
+        for gene in _genes(body, genes):
+            if gene not in request["genes"] and len(request["genes"]) < 3:
+                request["genes"].append(gene)
+        for owner in _types(body):
+            if owner not in request["types"]:
+                request["types"].append(owner)
+        for condition in _conditions(body):
+            if condition not in request["conditions"]:
+                request["conditions"].append(condition)
+        for label in (label for pattern, label in STAGES if re.search(pattern, body, re.I)):
+            if label not in request["stages"]:
+                request["stages"].append(label)
+        for phrase in _phrases(body):
+            if phrase not in request["phrases"]:
+                request["phrases"].append(phrase)
+        if ADD.search(text) and not (_genes(body, genes) or _types(body) or _conditions(body) or _phrases(body)):
+            word = body.strip(" 。.!！,，")
+            if re.fullmatch(r"[A-Za-z][A-Za-z0-9 \-]{1,40}", word):
+                request["phrases"].append(word)
+    return json.dumps(request, sort_keys=True) != before
+
+
+# ───────────────────────────── 2. the query and the search ─────────────────────────────
+
+def type_terms(name):
+    if name in SYNONYMS:
+        return SYNONYMS[name]
+    words = name.replace("_meso", "_mesoderm").replace("_progenitor", "").replace("_", " ").strip()
+    return (f'"{words}"' if " " in words else words,)
+
+
+def _quote(term):
+    return f'"{term}"' if re.search(r"[\s:()]", term) else term
+
+
+def query(request, source="europepmc"):
+    """The search string for Europe PMC (or PubMed)."""
+    pubmed = source == "pubmed"
+    parts = []
+    for gene in request["genes"]:
+        parts.append(f"{gene}[tiab]" if pubmed else _quote(gene))
+    if request["types"]:
+        terms = []
+        for _, name in request["types"]:
+            for term in type_terms(name):
+                term = term + "[tiab]" if pubmed else term
+                if term not in terms:
+                    terms.append(term)
+        parts.append(terms[0] if len(terms) == 1 else "(" + " OR ".join(terms) + ")")
+    for label in request["conditions"]:
+        term = next(term for _, name, term, _ in CONDITIONS if name == label)
+        parts.append(term)
+    parts += [f'"{p}"' for p in request["phrases"]]
+    parts += [_quote(w) for w in request.get("words") or []]
+    if request.get("zebrafish", True):
+        parts.append('(zebrafish[tiab] OR "danio rerio"[tiab])' if pubmed else ORGANISM)
+    text = " AND ".join(parts)
+    since, until = request.get("since"), request.get("until")
+    if since or until:
+        low, high = since or 1800, until or 3000
+        text += f' AND ("{low}"[dp] : "{high}"[dp])' if pubmed else f" AND PUB_YEAR:[{low} TO {high}]"
+    if not request.get("preprints", True):
+        text += " NOT preprint[pt]" if pubmed else " NOT SRC:PPR"
+    return text
+
+
+_LAST = {}
+_LOCK = threading.Lock()
+
+
+def _get(url):
+    if FETCH is not None:
+        return FETCH(url)
+    host = urllib.parse.urlsplit(url).netloc
+    with _LOCK:
+        wait = _LAST.get(host, 0) + MIN_INTERVAL - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _LAST[host] = time.monotonic()
+    request = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "application/json, text/xml"})
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code in (429, 500, 502, 503, 504) and attempt == 0:
+                time.sleep(1.5)
+                continue
+            raise LiteratureError(T("文献库返回了错误（HTTP {0}）。", exc.code)) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            if attempt == 0:
+                time.sleep(1.0)
+                continue
+            raise LiteratureError(T("连不上文献库（{0}）。请检查这台电脑能否上网。", getattr(exc, "reason", exc))) from exc
+    raise LiteratureError(T("连不上文献库。"))
+
+
+def _cached(key, compute):
+    CACHE.mkdir(parents=True, exist_ok=True)
+    path = CACHE / (hashlib.sha256(key.encode()).hexdigest()[:24] + ".json")
+    try:
+        if time.time() - path.stat().st_mtime < TTL:
+            return json.loads(path.read_text(encoding="utf-8")), True
+    except (OSError, ValueError):
+        pass
+    value = compute()
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+    return value, False
+
+
+def clean_text(value):
+    text = html.unescape(re.sub(r"<[^>]+>", "", str(value or "")))
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def paper_url(paper):
+    if paper.get("pmid"):
+        return f"https://pubmed.ncbi.nlm.nih.gov/{paper['pmid']}/"
+    if paper.get("doi"):
+        return "https://doi.org/" + paper["doi"]
+    return f"https://europepmc.org/article/{paper.get('source', 'PPR')}/{paper.get('id', '')}"
+
+
+def ref_of(paper):
+    if paper.get("pmid"):
+        return f"PMID {paper['pmid']}"
+    if paper.get("preprint"):
+        return T("预印本 {0}", paper.get("id", ""))
+    return f"DOI {paper['doi']}" if paper.get("doi") else str(paper.get("id", ""))
+
+
+def _europepmc(request):
+    params = {"query": query(request), "format": "json", "resultType": "core", "pageSize": request["size"],
+              "sort": "RELEVANCE"}
+    data = json.loads(_get(EPMC + "?" + urllib.parse.urlencode(params)))
+    papers = []
+    for item in (data.get("resultList") or {}).get("result") or []:
+        journal = ((item.get("journalInfo") or {}).get("journal") or {}).get("title") or item.get("journalTitle") \
+            or ((item.get("bookOrReportDetails") or {}).get("publisher")) or ""
+        source = item.get("source") or ""
+        paper = {"id": str(item.get("id") or ""), "source": source, "pmid": str(item.get("pmid") or ""),
+                 "pmcid": str(item.get("pmcid") or ""), "doi": str(item.get("doi") or ""),
+                 "title": clean_text(item.get("title")), "authors": clean_text(item.get("authorString")),
+                 "journal": clean_text(journal), "year": str(item.get("pubYear") or ""),
+                 "abstract": clean_text(item.get("abstractText")), "open_access": item.get("isOpenAccess") == "Y",
+                 "preprint": source == "PPR"}
+        paper["url"] = paper_url(paper)
+        papers.append(paper)
+    return {"source": "Europe PMC", "query": params["query"], "hits": int(data.get("hitCount") or 0), "papers": papers}
+
+
+def _pubmed(request):
+    term = query(request, "pubmed")
+    found = json.loads(_get(ESEARCH + "?" + urllib.parse.urlencode(
+        {"db": "pubmed", "term": term, "retmode": "json", "retmax": request["size"], "sort": "relevance",
+         "tool": "zmap-agent"})))
+    ids = (found.get("esearchresult") or {}).get("idlist") or []
+    hits = int((found.get("esearchresult") or {}).get("count") or 0)
+    papers = []
+    if ids:
+        root = ElementTree.fromstring(_get(EFETCH + "?" + urllib.parse.urlencode(
+            {"db": "pubmed", "id": ",".join(ids), "retmode": "xml", "tool": "zmap-agent"})))
+        for article in root.iter("PubmedArticle"):
+            pmid = article.findtext(".//PMID") or ""
+            abstract = " ".join("".join(node.itertext()) for node in article.iter("AbstractText"))
+            authors = [f"{a.findtext('LastName') or ''} {a.findtext('Initials') or ''}".strip()
+                       for a in article.iter("Author") if a.findtext("LastName")]
+            doi = next((node.text or "" for node in article.iter("ArticleId") if node.get("IdType") == "doi"), "")
+            year = article.findtext(".//JournalIssue/PubDate/Year") or \
+                (article.findtext(".//JournalIssue/PubDate/MedlineDate") or "")[:4]
+            paper = {"id": pmid, "source": "MED", "pmid": pmid, "pmcid": "", "doi": doi,
+                     "title": clean_text("".join(article.find(".//ArticleTitle").itertext()) if article.find(".//ArticleTitle") is not None else ""),
+                     "authors": ", ".join(authors[:3]) + (" et al." if len(authors) > 3 else ""),
+                     "journal": clean_text(article.findtext(".//Journal/ISOAbbreviation") or article.findtext(".//Journal/Title")),
+                     "year": year, "abstract": clean_text(abstract), "open_access": False, "preprint": False}
+            paper["url"] = paper_url(paper)
+            papers.append(paper)
+        order = {pmid: i for i, pmid in enumerate(ids)}
+        papers.sort(key=lambda p: order.get(p["pmid"], len(order)))
+    return {"source": "PubMed", "query": term, "hits": hits, "papers": papers}
+
+
+def search(request):
+    """{"source", "query", "hits", "papers", "cached", "note"}: Europe PMC, else PubMed."""
+    errors = []
+    for name, run in (("europepmc", _europepmc), ("pubmed", _pubmed)):
+        key = json.dumps([name, query(request, name), request["size"]])
+        try:
+            found, cached = _cached(key, lambda run=run: run(request))
+        except (LiteratureError, ValueError, ElementTree.ParseError) as exc:
+            errors.append(f"{'Europe PMC' if name == 'europepmc' else 'PubMed'}: {exc}")
+            continue
+        found = dict(found, cached=cached, note="; ".join(errors))
+        return found
+    raise LiteratureError("；".join(errors) if errors else T("文献库没有回应。"))
+
+
+# ───────────────────────────── 3. evidence ─────────────────────────────
+
+ABBREVIATIONS = re.compile(r"\b(?:et al|e\.g|i\.e|approx|Fig|Figs|vs|ca|cf|Ref|Refs|resp|no|Dr|St)\.", re.I)
+
+
+def sentences(text):
+    protected = ABBREVIATIONS.sub(lambda m: m[0].replace(".", "§"), text)
+    parts = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9(\[])", protected)
+    return [p.replace("§", ".").strip() for p in parts if len(p.strip()) > 20]
+
+
+def _gene_pattern(gene):
+    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(gene)}(?![A-Za-z0-9])", re.I)
+
+
+def _type_pattern(name):
+    words = [t.strip('"') for t in type_terms(name)] + [name.replace("_", " ")]
+    alternatives = [re.escape(w.rstrip("*")) + (r"\w*" if w.endswith("*") else "") for w in words]
+    return re.compile(r"(?<![a-z])(?:" + "|".join(alternatives) + ")", re.I)
+
+
+def evidence(papers, request):
+    """[{"n", "paper", "text", "score"}]: the abstract sentences that bear on the request, best first."""
+    genes = [_gene_pattern(g) for g in request["genes"]]
+    types = [_type_pattern(name) for _, name in request["types"]]
+    conditions = [re.compile(pattern, re.I) for _, label, _, pattern in CONDITIONS if label in request["conditions"]]
+    stages = [re.compile(pattern, re.I) for pattern, label in STAGES if label in request["stages"]]
+    others = [re.compile(re.escape(p), re.I) for p in request["phrases"] + list(request.get("words") or [])]
+    scored = []
+    for index, paper in enumerate(papers):
+        for position, sentence in enumerate(sentences(paper["abstract"])):
+            gene_hits = sum(bool(p.search(sentence)) for p in genes)
+            if genes and not gene_hits:
+                continue
+            score = 3.0 * gene_hits
+            type_hits = sum(bool(p.search(sentence)) for p in types)
+            if not genes and types and not type_hits:
+                continue
+            score += 2.0 * type_hits + sum(bool(p.search(sentence)) for p in conditions) \
+                + 0.5 * sum(bool(p.search(sentence)) for p in stages) + sum(bool(p.search(sentence)) for p in others)
+            if EXPRESSION.search(sentence):
+                score += 1.0
+            if not genes and not types and not others and not conditions:
+                continue
+            score -= 0.02 * index + 0.01 * position         # the database's own ranking breaks ties
+            scored.append({"paper": index, "text": sentence, "score": round(score, 3)})
+    scored.sort(key=lambda e: -e["score"])
+    chosen, per_paper = [], {}
+    for item in scored:
+        if per_paper.get(item["paper"], 0) >= PER_PAPER:
+            continue
+        per_paper[item["paper"]] = per_paper.get(item["paper"], 0) + 1
+        chosen.append(item)
+        if len(chosen) >= MAX_EVIDENCE:
+            break
+    for n, item in enumerate(chosen, 1):
+        item["n"] = n
+    return chosen
+
+
+# ───────────────────────────── 4. the summary ─────────────────────────────
+
+SUMMARY_SCHEMA = {
+    "type": "object",
+    "properties": {"lines": {"type": "array", "maxItems": 5, "items": {
+        "type": "object",
+        "properties": {"text": {"type": "string", "maxLength": 260},
+                       "cites": {"type": "array", "maxItems": 4, "items": {"type": "integer"}}},
+        "required": ["text", "cites"]}}},
+    "required": ["lines"],
+}
+
+SUMMARY_SYSTEM = """You summarize what published abstracts say about a zebrafish question. You are given numbered
+sentences copied from abstracts. Use ONLY those sentences: no outside knowledge, no new genes, numbers, tissues or
+stages. Each line states one finding and lists in "cites" the numbers of the sentences it relies on. If sentences
+disagree, say so in a line. Do not judge whether the papers are right. 2 to 5 lines."""
+
+
+def summarize(question, request, papers, items, decide, vocabulary=None):
+    """[(text, [n, …])] from the local model, checked against the sentences each line cites; [] without a model."""
+    if decide is None or not items:
+        return []
+    lang = "Chinese (简体中文)" if language() == "zh" else "English"
+    listed = "\n".join(f"[{e['n']}] ({ref_of(papers[e['paper']])}, {papers[e['paper']]['year']}) {e['text']}" for e in items)
+    focus = ", ".join(request["genes"] + [n for _, n in request["types"]] + request["conditions"])
+    messages = [{"role": "system", "content": SUMMARY_SYSTEM},
+                {"role": "user", "content": f"Question: {question}\nFocus: {focus}\n\nSentences:\n{listed}\n\n"
+                                            f"Write the lines in {lang}. Return {{\"lines\": [{{\"text\": ..., \"cites\": [...]}}]}}."}]
+    try:
+        try:
+            out = decide(messages, SUMMARY_SCHEMA, max_tokens=520)
+        except TypeError:
+            out = decide(messages, SUMMARY_SCHEMA)
+    except Exception:  # noqa: BLE001 — the model is optional: the sentences themselves are shown anyway
+        return []
+    return check_lines(out, items, vocabulary)
+
+
+def check_lines(out, items, vocabulary=None):
+    from zmap_judge import _numbers
+
+    by_n = {e["n"]: e["text"] for e in items}
+    kept = []
+    for line in (out.get("lines") or []) if isinstance(out, dict) else []:
+        if not isinstance(line, dict):
+            continue
+        text = re.sub(r"\s*[\[（(【]\s*\d+(?:\s*[,，、]\s*\d+)*\s*[\]）)】]\s*", " ", str(line.get("text") or "")).strip()
+        cites = sorted({int(c) for c in line.get("cites") or [] if isinstance(c, int) or str(c).isdigit()} & set(by_n))
+        if not text or not cites:
+            continue                                    # a line without a source is not shown
+        source = " ".join(by_n[c] for c in cites)
+        if not _numbers(text) <= _numbers(source) | {str(n) for n in range(11)}:
+            continue                                    # a number the cited sentences do not have
+        if vocabulary:
+            named = {t.casefold() for t in re.findall(r"[A-Za-z][A-Za-z0-9-]*[0-9][A-Za-z0-9-]*", text)
+                     if t.casefold() in vocabulary}
+            if any(not _gene_pattern(gene).search(source) for gene in named):
+                continue                                # a gene the cited sentences do not name
+        if not _types_grounded(text, source):
+            continue                                    # a tissue or cell type the cited sentences do not name
+        kept.append((text, cites))
+    return kept
+
+
+def _types_grounded(text, source):
+    """Every ZMAP cell type / tissue the line names (Chinese names too) is in the cited sentences, or is the tissue
+    of one there (「中胚层」 for 「presomitic mesoderm」) or one of its cell types."""
+    try:
+        from zmap_markers import find_types
+    except Exception:  # noqa: BLE001
+        return True
+    named = {name for _, name in find_types(text)}
+    if not named:
+        return True
+    there = {name for _, name in find_types(source)}
+    try:
+        members = tissue_members()
+    except Exception:  # noqa: BLE001
+        members = {}
+    related = set(there)
+    for tissue, cells in members.items():
+        if tissue in there:
+            related.update(cells)
+        if there & set(cells):
+            related.add(tissue)
+    return all(name in related or _type_pattern(name).search(source) for name in named)
+
+
+# ───────────────────────────── 5. ZMAP next to the papers ─────────────────────────────
+
+@lru_cache(maxsize=1)
+def tissue_members():
+    """ZMAP tissue → its cell types (each cell type under the tissue most of its cells belong to)."""
+    import numpy as np
+    from zmap_portal import reference
+
+    descriptor, _, type_ids, _, tissue_ids = reference()
+    members = {}
+    if tissue_ids is None:
+        return members
+    types, tissues = descriptor["cell_types"], descriptor["tissues"]
+    counts = np.zeros((len(types), len(tissues)), dtype=np.int64)
+    np.add.at(counts, (np.asarray(type_ids, dtype=np.int64), np.asarray(tissue_ids, dtype=np.int64)), 1)
+    for index, name in enumerate(types):
+        if counts[index].sum():
+            members.setdefault(tissues[int(counts[index].argmax())], []).append(name)
+    return members
+
+
+NEGATIVE = re.compile(r"(?<![a-z])(?:not|never)\s+(?:be\s+|been\s+)?(?:detected|detectable|expressed|found|present|observed|seen)|"
+                      r"(?<![a-z])absent|(?<![a-z])no\s+(?:detectable\s+)?(?:expression|signal|transcripts?)|excluded\s+from|"
+                      r"undetectable|(?<![a-z])lacks?\s+(?:\w+\s+)?expression", re.I)
+
+
+def named_types(papers, request):
+    """{(level, name): {"pos": papers, "neg": papers}}: ZMAP cell types and tissues named in sentences that describe
+    the gene's expression; "neg" when the sentence says it is not there (「not detected in the notochord」)."""
+    try:
+        from zmap_markers import find_types
+    except Exception:  # noqa: BLE001
+        return {}
+    genes = [_gene_pattern(g) for g in request["genes"]]
+    counted = {}
+    for paper in papers:
+        seen = {}
+        for sentence in sentences(paper["title"] + ". " + paper["abstract"]):
+            if genes and not any(p.search(sentence) for p in genes):
+                continue
+            if not EXPRESSION.search(sentence):
+                continue                                 # 「somites fail to form」 is a phenotype, not where it is expressed
+            kind = "neg" if NEGATIVE.search(sentence) else "pos"
+            for owner in find_types(sentence):
+                if seen.get(owner) != "pos":
+                    seen[owner] = kind
+        for owner, kind in seen.items():
+            counted.setdefault(owner, {"pos": 0, "neg": 0})[kind] += 1
+    return counted
+
+
+def compare(gene, papers, request, distribution, top=5):
+    """Lines comparing ZMAP's ranking of cell types for ``gene`` with the types the abstracts name; [] if neither."""
+    if not distribution:
+        return [], {}
+    ranked = [row["cell_type"] for row in distribution]
+    value = {row["cell_type"]: row["mean_display_log_tpm"] for row in distribution}
+    named = named_types(papers, request)
+    try:
+        members = tissue_members()
+    except Exception:  # noqa: BLE001 — without the portal index only exact cell-type names are compared
+        members = {}
+    lines = [T("· ZMAP 里 {0} 平均表达最高的细胞类型：{1}", gene,
+               "、".join(T("{0}（{1:.1f}）", name, value[name]) for name in ranked[:top]))]
+    facts = {"agree": [], "papers_only": [], "zmap_only": [], "absent_agree": [], "absent_disagree": []}
+    if not named:
+        lines.append(T("· 这些摘要里没有描述 {0} 在哪些细胞类型或组织表达的句子，所以没法逐一对照。", gene))
+        facts["zmap_only"] = ranked[:3]
+        return lines, facts
+    positive = sorted(((o, c["pos"]) for o, c in named.items() if c["pos"]), key=lambda item: (-item[1], item[0][1]))
+    negative = sorted(((o, c["neg"]) for o, c in named.items() if c["neg"] and not c["pos"]), key=lambda item: item[0][1])
+    if positive:
+        lines.append(T("· 摘要里说 {0} 有表达的细胞类型 / 组织：{1}", gene,
+                       "、".join(T("{0}（{1} 篇）", name, count) for (_, name), count in positive[:8])))
+    covered = set()
+
+    def where(level, name):
+        cells = [name] if level == "CellType" else (members.get(name) or [name])
+        cells = [c for c in cells if c in value]
+        if not cells:
+            return None
+        best = min(cells, key=ranked.index)
+        covered.update(cells)
+        return (name if best == name else f"{name}→{best}"), ranked.index(best) + 1, value[best]
+
+    for (level, name), _ in positive:
+        found = where(level, name)
+        if found is None:
+            continue
+        shown, rank, mean = found
+        if rank <= top:
+            facts["agree"].append(shown)
+        else:
+            facts["papers_only"].append(T("{0}（ZMAP 第 {1} 位，{2:.1f}）", shown, rank, mean))
+    for (level, name), _ in negative:
+        found = where(level, name)
+        if found is None:
+            continue
+        shown, rank, mean = found
+        (facts["absent_disagree"] if rank <= top else facts["absent_agree"]).append(
+            T("{0}（ZMAP 第 {1} 位，{2:.1f}）", shown, rank, mean))
+    facts["zmap_only"] = [name for name in ranked[:3] if name not in covered]
+    if facts["agree"]:
+        lines.append(T("· 一致：{0} —— ZMAP 和文献都指向这里。", "、".join(facts["agree"])))
+    if facts["papers_only"]:
+        lines.append(T("· 文献说有表达、但在 ZMAP 里不在前 {0} 位：{1}。可能是发育时间不同、表达量低，或只在少数细胞里。",
+                       top, "、".join(facts["papers_only"][:5])))
+    if facts["absent_agree"]:
+        lines.append(T("· 文献说没有表达，ZMAP 里也低：{0}。", "、".join(facts["absent_agree"])))
+    if facts["absent_disagree"]:
+        lines.append(T("· 文献说没有表达，但 ZMAP 里在前 {0} 位：{1}。值得看原文的发育时间和检测方法。", top,
+                       "、".join(facts["absent_disagree"])))
+    if facts["zmap_only"]:
+        lines.append(T("· ZMAP 里高、但这些摘要没有提到：{0}。没提到不等于文献否定，可能只是这次检索没覆盖到。", "、".join(facts["zmap_only"])))
+    lines.append(T("（对照是按摘要里描述表达的句子和 ZMAP 细胞类型名做的匹配，只说明提到与否，不是对文献结论的判断。）"))
+    return lines, facts
+
+
+# ───────────────────────────── the texts ─────────────────────────────
+
+def _none():
+    return T("不限")
+
+
+def describe(request):
+    """The request as the user confirms it."""
+    years = _none()
+    if request.get("since") or request.get("until"):
+        years = f"{request.get('since') or '…'}–{request.get('until') or T('至今')}"
+    lines = [T("要在文献库里搜这些（只发送下面的检索词，不会发送你的数据）：")]
+    if request["genes"]:
+        lines.append(T("· 基因：{0}", "、".join(request["genes"])))
+    if request["types"]:
+        lines.append(T("· 细胞类型 / 组织：{0}", "、".join(
+            T("{0}（{1}）", name, " OR ".join(type_terms(name))) for _, name in request["types"])))
+    if request["conditions"]:
+        lines.append(T("· 条件 / 方法：{0}", "、".join(request["conditions"])))
+    if request["phrases"] or request.get("words"):
+        lines.append(T("· 其他词：{0}", "、".join(request["phrases"] + list(request.get("words") or []))))
+    if request["stages"]:
+        lines.append(T("· 发育时期（只用来排序，不作为必须条件）：{0}", "、".join(request["stages"])))
+    lines.append(T("· 年份：{0}　· 预印本：{1}　· 最多 {2} 篇", years, T("包括") if request["preprints"] else T("不包括"),
+                   request["size"]))
+    lines.append(T("检索式（Europe PMC）：{0}", query(request)))
+    lines.append(T("回复「确认」开始搜索；也可以先改，例如「加上 RA」「只看 2015 年以后」「去掉尾芽」「不要预印本」「30 篇」。"))
+    return "\n".join(lines)
+
+
+def need_terms():
+    return T("要搜文献，请说要查的基因、细胞类型或条件，例如「cdx4 在尾芽的表达，文献怎么说」「tbx16 突变体的文献」"
+             "「what do papers say about tbxta in the notochord」。")
+
+
+def label(request):
+    return " + ".join(request["genes"] + [n for _, n in request["types"]] + request["conditions"]
+                      + request["phrases"] + list(request.get("words") or [])) or "—"
+
+
+def paper_row(n, paper):
+    title = paper["title"] if len(paper["title"]) <= 110 else paper["title"][:108] + "…"
+    flags = []
+    if paper.get("preprint"):
+        flags.append(T("预印本"))
+    if paper.get("open_access"):
+        flags.append(T("开放获取"))
+    return [str(n), paper["year"], title, paper["journal"] or "—", [{"label": ref_of(paper), "href": paper["url"]}],
+            "、".join(flags) or "—"]
+
+
+def report(question, request, found, items, lines, comparison):
+    """The reply: what the papers say (summary, then their own sentences), ZMAP next to them, and the list."""
+    papers = found["papers"]
+    shown = sorted({e["paper"] for e in items})
+    number = {index: i + 1 for i, index in enumerate(range(len(papers)))}
+    head = [T("文献检索 · {0}：{1}", found["source"], found["query"]),
+            T("共 {0:,} 篇符合，取相关度最高的 {1} 篇；其中 {2} 篇的摘要里有直接相关的句子。", found["hits"], len(papers), len(shown))]
+    if found.get("cached"):
+        head.append(T("（这次检索 30 天内搜过，用的是本机缓存。）"))
+    if found.get("note"):
+        head.append(T("（Europe PMC 没有回应，改用了 PubMed：{0}）", found["note"]))
+    parts = ["\n".join(head)]
+    if not papers:
+        parts.append(T("没有找到论文。可以去掉一些条件再搜，例如「去掉尾芽」，或换个说法。"))
+        return "\n\n".join(parts)
+    if not items:
+        parts.append(T("找到的论文摘要里没有同时提到这些词的句子，下面只列出论文，可以说「第 1 篇讲了什么」看摘要。"))
+    if lines:
+        summary = [T("文献怎么说（本机模型只根据下面的原句概括，每条后面是它依据的原句编号）：")]
+        summary += [f"· {text} [{', '.join(str(c) for c in cites)}]" for text, cites in lines]
+        parts.append("\n".join(summary))
+    if items:
+        quoted = [T("原句（摘自摘要，未改动）：")]
+        for e in items:
+            paper = papers[e["paper"]]
+            first = (paper["authors"].split(",")[0].strip() if paper["authors"] else "")
+            who = T("{0} 等", first) if first and "," in paper["authors"] else first
+            quoted.append(f"[{e['n']}] “{e['text']}” — {who}{', ' if who else ''}{paper['year']}"
+                          f"{', ' + paper['journal'] if paper['journal'] else ''}" + T("（{0}，论文 #{1}）", ref_of(paper), number[e["paper"]]))
+        parts.append("\n".join(quoted))
+    if comparison:
+        parts.append("\n".join([T("和 ZMAP 对照：")] + comparison))
+    parts.append(T("想看某一篇的摘要可以说「第 3 篇讲了什么」；也可以改条件再搜，例如「只看 2015 年以后」「加上 RA」。"))
+    return "\n\n".join(parts)
+
+
+def table(found):
+    return {"kind": "literature", "headings": ["#", T("年份"), T("标题"), T("期刊"), T("链接"), T("备注")],
+            "rows": [paper_row(n, paper) for n, paper in enumerate(found["papers"], 1)]}
+
+
+def paper_detail(found, n):
+    papers = found.get("papers") or []
+    if not 1 <= n <= len(papers):
+        return T("这次检索只有 {0} 篇论文。", len(papers))
+    paper = papers[n - 1]
+    lines = [T("第 {0} 篇：{1}", n, paper["title"]),
+             " · ".join(x for x in (paper["authors"], paper["journal"], paper["year"]) if x),
+             f"{ref_of(paper)} · {paper['url']}" + (T("（开放获取，可读全文）") if paper.get("open_access") else ""),
+             ""]
+    if paper.get("preprint"):
+        lines.insert(1, T("（预印本，还没有经过同行评审）"))
+    lines.append(T("摘要：{0}", paper["abstract"]) if paper["abstract"] else T("这篇在文献库里没有摘要，请点链接看原文。"))
+    return "\n".join(lines)
+
+
+def topic(request, found, comparison_facts, turn=0):
+    from zmap_topics import Topic
+
+    papers = found["papers"]
+    reading = [T("这些是摘要里的原句和本机模型的概括，只覆盖检索到的 {0} 篇；没提到的不代表没有研究过。", len(papers))]
+    if comparison_facts.get("agree"):
+        reading.append(T("ZMAP 和文献一致的地方：{0}。", "、".join(comparison_facts["agree"])))
+    if comparison_facts.get("papers_only"):
+        reading.append(T("文献提到但 ZMAP 不在前列的：{0}，值得看原文的发育时间和实验条件。", "、".join(comparison_facts["papers_only"][:3])))
+    steps = [T("看某一篇的摘要：「第 1 篇讲了什么」。"), T("缩小范围：「只看 2015 年以后」「加上 RA」「去掉尾芽」。"),
+             T("对照你的数据：选中上传文件后问「{0} 在我的数据里哪些细胞类型高」。", request["genes"][0] if request["genes"] else "cdx4")]
+    return Topic("literature", T("文献检索：{0}", label(request)),
+                 params=((T("检索式"), found["query"], found["source"]), (T("篇数"), str(len(papers)), "")),
+                 terms=((r"预印本|preprint", T("预印本：还没有经过同行评审就公开的论文（如 bioRxiv），结论可能在正式发表时改变。")),
+                        (r"开放获取|open\s+access", T("开放获取：全文免费公开，可以直接点链接读全文。")),
+                        (r"pmid", T("PMID：PubMed 给每篇论文的编号，点链接可以在 PubMed 打开。"))),
+                 reading=tuple(reading), steps=tuple(steps), turn=turn,
+                 extra={"request": copy.deepcopy(request), "found": found})

@@ -1,0 +1,9 @@
+<?xml version="1.0"?><PubmedArticleSet>
+<PubmedArticle><MedlineCitation><PMID>90000001</PMID><Article><Journal><JournalIssue><PubDate><Year>2008</Year></PubDate></JournalIssue><Title>Test Development</Title><ISOAbbreviation>Test Dev</ISOAbbreviation></Journal>
+<ArticleTitle>Caudal genes in the <i>zebrafish</i> tail bud (test fixture)</ArticleTitle><Abstract><AbstractText>Here we show that cdx4 is expressed in the tail bud and the posterior presomitic mesoderm from 10 hpf.</AbstractText></Abstract>
+<AuthorList><Author><LastName>Doe</LastName><Initials>J</Initials></Author></AuthorList></Article></MedlineCitation>
+<PubmedData><ArticleIdList><ArticleId IdType="doi">10.0000/test.1</ArticleId></ArticleIdList></PubmedData></PubmedArticle>
+<PubmedArticle><MedlineCitation><PMID>90000002</PMID><Article><Journal><JournalIssue><PubDate><MedlineDate>2015 Jan-Feb</MedlineDate></PubDate></JournalIssue><Title>Test Biology</Title></Journal>
+<ArticleTitle>Retinoic acid restricts cdx4 (test fixture)</ArticleTitle><Abstract><AbstractText Label="RESULTS">RA treatment reduced cdx4 expression in the tailbud.</AbstractText></Abstract>
+<AuthorList><Author><LastName>Lee</LastName><Initials>K</Initials></Author></AuthorList></Article></MedlineCitation></PubmedArticle>
+</PubmedArticleSet>

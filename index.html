@@ -40,6 +40,7 @@ th:first-child,td:first-child { text-align:left; }
 th { color:var(--quiet); font-weight:650; }
 .dataset-summary th:last-child,.dataset-summary td:last-child { text-align:left; white-space:normal; }
 .metadata-summary th:last-child,.metadata-summary td:last-child { text-align:left; white-space:normal; }
+.literature-table th,.literature-table td { text-align:left; white-space:normal; }
 .dataset-summary a,.metadata-summary a,#saved-files a { color:var(--accent); text-underline-offset:.18em; }
 #saved-files { display:grid; gap:6px; margin-top:8px; overflow-wrap:anywhere; }
 .file-row { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
@@ -266,7 +267,8 @@ function resultTable(record) {
   const wrap = document.createElement("div");
   wrap.className = "table-wrap";
   if (record.kind === "dataset_summary") wrap.classList.add("dataset-summary");
-  if (record.kind === "metadata_summary") wrap.classList.add("metadata-summary");
+  if (record.kind === "metadata_summary" || record.kind === "literature") wrap.classList.add("metadata-summary");
+  if (record.kind === "literature") wrap.classList.add("literature-table");
   if (record.kind === "dataset_table") {
     wrap.classList.add("dataset-table");
     wrap.tabIndex = 0;
@@ -285,10 +287,19 @@ function resultTable(record) {
     const row = body.insertRow();
     for (const value of values) {
       const cell = row.insertCell();
-      if (record.kind === "dataset_summary" || record.kind === "metadata_summary") {
+      if (record.kind === "dataset_summary" || record.kind === "metadata_summary" || record.kind === "literature") {
         const parts = Array.isArray(value) ? value : [value];
         parts.forEach((part, index) => {
           if (index) cell.append("、");
+          if (part?.href && /^https:\/\//.test(part.href)) {
+            const link = document.createElement("a");
+            link.href = part.href;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.textContent = part.label;
+            cell.append(link);
+            return;
+          }
           if (!part?.view) {
             cell.append(part);
             return;
@@ -313,7 +324,7 @@ function resultTable(record) {
 }
 
 function replyTable(record) {
-  if (record.kind === "dataset_summary") return resultTable(record);
+  if (record.kind === "dataset_summary" || record.kind === "literature") return resultTable(record);
   if (record.kind === "match_summary") {
     const note = document.createElement("p");
     note.className = "hint";

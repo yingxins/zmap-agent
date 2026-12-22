@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from contextlib import closing
+import copy
 import csv
 from dataclasses import dataclass
 import errno
@@ -273,6 +274,8 @@ class Dialog:
         self.pending_save = None         # {upload_id, name, original}: a computed file waiting for 「保存/不保存」
         self.pending_differential = None  # (context, plan) waiting for 「确认」 before DE / DA (zmap_differential)
         self.pending_preprocess = None   # (context, plan) waiting for 「确认」 before preprocessing (zmap_preprocess)
+        self.pending_literature = None   # a literature request waiting for 「确认」 before it is sent (zmap_literature)
+        self.literature_last = None      # the last literature search: {request, found}, for 「第 3 篇讲了什么」
         self.plot_preference = {}        # upload id → "existing" once the user chose to plot what the file has
         self.recent_plot_choice = None   # the 「画现有的」 choice just made, so a following 「2」 can switch to recomputing
         self.pending_intent = None       # (card keys, question) waiting for 「你是想……吗」
@@ -2370,6 +2373,100 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return ask(context, plan)
 
+    def try_literature(self, tab_id, text, context, gene_context=None):
+        """「cdx4 在尾芽的表达，文献怎么说」: the query is shown and confirmed, then Europe PMC (else PubMed) is searched;
+        the abstracts' own sentences, a summary the local model writes from them only, and ZMAP next to them."""
+        import zmap_literature as lit
+        from zmap_harmony import CANCEL, CONFIRM
+        from zmap_topics import current as current_topic
+
+        dialog = self.server.dialog_for(tab_id)
+        routing = {"method": "literature"}
+
+        def ask(request, message=None):
+            dialog.pending_literature = request
+            body = lit.describe(request)
+            self.send_json(200, {"message": (message + "\n\n" + body) if message else body, "local_metadata": True,
+                                 "routing": {**routing, "op": "question"}})
+            return True
+
+        waiting, dialog.pending_literature = getattr(dialog, "pending_literature", None), None
+        if waiting is not None:
+            lower = normalized(text)
+            if lit.update(waiting, text, dialog.genes):
+                return ask(waiting)
+            if CANCEL.search(lower):
+                self.send_json(200, {"message": T("好的，没有搜索文献。"), "local_metadata": True, "routing": {**routing, "op": "cancel"}})
+                return True
+            if CONFIRM.search(lower) or re.fullmatch(r"\s*(?:搜吧|搜|搜索|开始搜|search|go ahead)\s*[。.!！]?\s*", text, re.I):
+                return self.run_literature(dialog, text, waiting)
+        last = getattr(dialog, "literature_last", None)
+        topic = current_topic(dialog)
+        on_literature = last is not None and topic is not None and topic.kind == "literature"
+        number = lit.paper_number(text) if last is not None else None
+        if number is not None and (on_literature or lit.wants_literature(text)):
+            self.send_json(200, {"message": lit.paper_detail(last["found"], number), "local_metadata": True,
+                                 "routing": {**routing, "op": "paper"}})
+            return True
+        if on_literature and not lit.wants_literature(text):
+            request = copy.deepcopy(last["request"])     # 「只看 2015 年以后」「加上 RA」 right after a search
+            if re.search(r"只看|只要|加上|加入|去掉|不要|预印本|\d{4}\s*年|最近|篇|(?<![a-z])(?:only|since|after|before|add|remove|"
+                         r"without|preprints?|papers)(?![a-z])", text, re.I) and lit.update(request, text, dialog.genes):
+                return ask(request, T("在上一次检索的基础上改："))
+        if not lit.wants_literature(text):
+            return False
+        if CONFIG.get("literature", "on") == "off":
+            self.send_json(200, {"message": T("文献检索已在 config.json 里关闭（literature: off）。"), "local_metadata": True,
+                                 "routing": {**routing, "op": "off"}})
+            return True
+        fallback = None
+        if isinstance(gene_context, dict) and gene_context.get("gene"):
+            fallback = dialog.genes.get(str(gene_context["gene"]).casefold(), gene_context["gene"])
+        elif topic is not None and topic.kind == "literature" and last is not None and last["request"]["genes"]:
+            fallback = last["request"]["genes"][0]
+        request = lit.parse(text, dialog.genes, fallback)
+        if lit.empty(request):
+            self.send_json(200, {"message": lit.need_terms(), "local_metadata": True, "routing": {**routing, "op": "need_terms"}})
+            return True
+        return ask(request)
+
+    def run_literature(self, dialog, text, request):
+        import zmap_literature as lit
+        import zmap_parser
+
+        try:
+            found = lit.search(request)
+        except lit.LiteratureError as exc:
+            dialog.pending_literature = request          # 「确认」 again once the network is back
+            self.send_json(200, {"message": T("没能搜索文献：{0}\n联网后回复「确认」可以再试。", exc), "local_metadata": True,
+                                 "routing": {"method": "literature", "op": "error"}})
+            return True
+        items = lit.evidence(found["papers"], request)
+        lines = []
+        if items:
+            try:
+                with zmap_parser.local_decide() as decide:
+                    lines = lit.summarize(text, request, found["papers"], items, decide, dialog.genes)
+            except Exception:  # noqa: BLE001 — the model is optional: the sentences are shown anyway
+                lines = []
+        comparison, facts = [], {}
+        if len(request["genes"]) == 1 and found["papers"]:
+            try:
+                zmap = query_portal({"gene": request["genes"][0], "stages": [], "cell_type": None}, include_distribution=True)
+                comparison, facts = lit.compare(request["genes"][0], found["papers"], request,
+                                                zmap.get("expression_by_cell_type") or [])
+            except Exception:  # noqa: BLE001 — no ZMAP portal (offline): the papers alone
+                comparison, facts = [], {}
+        dialog.literature_last = {"request": copy.deepcopy(request), "found": found}
+        reply = {"message": lit.report(text, request, found, items, lines, comparison), "local_metadata": True,
+                 "routing": {"method": "literature", "op": "result", "source": found["source"], "papers": len(found["papers"]),
+                             "evidence": len(items), "summary_lines": len(lines)},
+                 "_topic": lit.topic(request, found, facts)}
+        if found["papers"]:
+            reply["table"] = lit.table(found)
+        self.send_json(200, reply)
+        return True
+
     def try_differential(self, tab_id, text, context):
         """Differential expression (「RA 和 WT 的差异表达」) and abundance (「细胞比例有没有变化」): the comparison, the
         method, its parameters and (for expression) the plots are confirmed first; then Wilcoxon or propeller here,
@@ -2904,6 +3001,9 @@ class Handler(BaseHTTPRequestHandler):
             return True
         if card.action == "batch_effect":
             if self.try_batch(tab_id, f"{text} 批次效应", context):
+                return True
+        if card.action == "literature":
+            if self.try_literature(tab_id, f"{text} {card_cue(card)}", context):
                 return True
         if card.action == "preprocess":
             if self.try_preprocess(tab_id, combined, context):
@@ -3562,6 +3662,11 @@ def step_save(handler, ask):
     return True
 
 
+def step_literature(handler, ask):
+    """「文献里怎么说」「之前的 paper 报道过吗」: what published abstracts say, next to ZMAP (zmap_literature)."""
+    return handler.try_literature(ask.tab_id, ask.raw, ask.context, ask.gene_context)
+
+
 def step_preprocess(handler, ask):
     return bool(ask.upload or getattr(ask.dialog, "pending_preprocess", None)) and \
         handler.try_preprocess(ask.tab_id, ask.raw, ask.context)
@@ -3635,6 +3740,7 @@ ASK_STEPS = (
     ("ledger", step_ledger),
     ("pending_intent", step_pending_intent),
     ("label_column", step_label_column),
+    ("literature", step_literature),
     ("agent", step_agent),
     ("scope", step_scope),
     ("help", step_help),

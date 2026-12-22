@@ -24,6 +24,10 @@ What it can do with an uploaded `.h5ad`:
   (Scrublet, scDblFinder), recomputing PCA / UMAP (scanpy, parameter grids side by side), batch-effect removal with
   Harmony, Scanorama or scVI, batch-effect evaluation with scIB metrics (scib-metrics), pseudobulk differential
   expression (PyDESeq2, edgeR) and differential abundance (Milo, scCODA).
+- **Read the literature**: "what do papers say about cdx4 in the tailbud?" searches Europe PMC (PubMed as the
+  fallback) — free, no API key — after you confirm the query, then shows the abstracts' own sentences, a short
+  summary by the local model in which every line cites the sentences it uses, and ZMAP's expression next to the
+  cell types the papers name. Only the search terms leave the computer.
 - **Explain and follow up**: "what does this metric mean?", "did the batch correction work?", "what should I do
   next?" are answered from the computed evidence; the local model's judgement must only quote numbers that appear
   in that evidence.
@@ -201,6 +205,25 @@ on reference cells. The prediction-probability threshold can be dragged and the 
 Two-sided Wilcoxon rank-sum with tie correction and Benjamini–Hochberg FDR (checked against
 `scipy.stats.mannwhitneyu`); log2FC as in scanpy; full tables saved as CSV in `exports/`.
 
+### Literature (Europe PMC / PubMed)
+
+"cdx4 在尾芽里的表达，文献怎么说", "what do papers say about tbxta in the notochord since 2015", "has her1 expression in
+somites been reported". The request is read without a model: genes from the ZMAP gene list, ZMAP cell types and
+tissues (Chinese names too) mapped to the words papers use (`tailbud` → `"tail bud" OR tailbud`), conditions
+(RA, mutant, morpholino, CRISPR, regeneration, Wnt/Fgf/Bmp/Notch/Hedgehog, single-cell, in situ), years and
+preprints. The query is shown first and can be changed ("add RA", "only since 2015", "remove tailbud",
+"no preprints", "30 papers"); nothing is sent before "confirm".
+
+Europe PMC (abstracts of PubMed, PMC and preprints such as bioRxiv) is searched first, PubMed E-utilities if it does
+not answer; answers are cached in `cache/literature/` for 30 days. Abstract sentences that name the gene (and the
+tissue or condition) are ranked by rule, at most two per paper, and shown unchanged with their PMID. The local model
+then writes up to five lines from those sentences only; a line must cite the sentence numbers it relies on, and a
+line with a number or a gene those sentences do not have is dropped. For a single gene, ZMAP's mean expression by
+cell type (the ZMAP website's tracks) is set against the cell types and tissues that the abstracts say express it —
+or say do not ("not detected in the notochord") — as agree / named only by the papers / high only in ZMAP. This is
+word matching on abstracts, not a judgement of the papers. "what does paper 3 say" shows that abstract; "only since
+2015" right after a search starts a changed search. `literature: off` in `config.json` turns it off.
+
 ## Languages
 
 Answers follow the language of the question. Reply templates are written as `T("共 {0} 个{1}", n, unit)` with the
@@ -222,6 +245,7 @@ texts are in `ui_i18n.js`. (Code comments and some docstrings are in Chinese.)
 | `annotate_partition` | SLURM partition ("" = default) |
 | `query_engine`, `router_engine`, `intent_engine` | `first` (default) or `off` for layers 1, 2–3 and 4 |
 | `agent_engine` | `first` (default): the local model dispatches questions and answers freely; `off`: rules only |
+| `literature` | `on` (default): literature search in Europe PMC / PubMed (free, no key; only search terms are sent); `off` |
 | `log` | write questions to `logs/dialog_log.jsonl` (local only) |
 | `model_idle_seconds` | stop the local model after this many idle seconds |
 
@@ -257,6 +281,7 @@ development tool for a setup that has them. See `eval/README.md`.
 | `zmap_de.py`, `zmap_differential.py` | differential expression (plan, methods, plots) and abundance (propeller, Milo, scCODA) |
 | `zmap_preprocess.py` | preprocessing: raw-count detection, normalize / log1p / HVG / scale, writing the new file |
 | `zmap_analysis.py`, `zmap_markers.py`, `zmap_pca_test.py`, `zmap_filter.py`, `zmap_gene_panels.py` | local analyses |
+| `zmap_literature.py` | literature search: query, Europe PMC / PubMed, evidence sentences, cited summary, comparison with ZMAP |
 | `zmap_portal.py`, `query_*.py` | ZMAP website, cluster and P32 queries |
 | `zmap_i18n.py`, `i18n/` | translations |
 | `tests/`, `eval/` | unit tests, evaluation sets |

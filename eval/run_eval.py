@@ -117,6 +117,18 @@ def install_stubs(stack, recorder):
     stack.enter_context(patch.object(zmap_dialog, "query_portal", query_portal))
     stack.enter_context(patch.object(zmap_dialog.Dialog, "plot", plot))
 
+    import zmap_literature
+
+    fixtures = EVAL.parent / "tests" / "fixtures" / "literature"
+
+    def literature_fetch(url):                   # recorded answers in the Europe PMC / PubMed formats, never the network
+        recorder.add("literature", url=url[:120])
+        name = "esearch_cdx4.json" if "esearch" in url else "efetch_cdx4.xml" if "efetch" in url else "europepmc_cdx4.json"
+        return (fixtures / name).read_bytes()
+
+    stack.enter_context(patch.object(zmap_literature, "FETCH", literature_fetch))
+    stack.enter_context(patch.object(zmap_literature, "CACHE", Path(tempfile.mkdtemp(prefix="zmap-literature-"))))
+
     real_route = zmap_vector.route
 
     def route(root, question, context):
@@ -162,6 +174,8 @@ def classify(reply, events):
         return "preprocess_state"
     if routing.get("method") == "ledger":
         return "ledger"
+    if routing.get("method") == "literature":
+        return f"literature.{routing.get('op')}"
     if routing.get("method") == "save_result":
         return "save_result"
     if routing.get("method") == "differential_layers":

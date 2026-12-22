@@ -16,5 +16,6 @@
   "integrate_python": "/path/on/cluster/anaconda3/envs/integrate/bin/python",
   "agent_engine": "first",
   "diff_python": "",
-  "edger_rscript": ""
+  "edger_rscript": "",
+  "literature": "on"
 }
