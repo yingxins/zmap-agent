@@ -174,6 +174,8 @@ def classify(reply, events):
         return "preprocess_state"
     if routing.get("method") == "ledger":
         return "ledger"
+    if routing.get("method") == "qc":
+        return f"qc.{routing.get('op')}"
     if routing.get("method") == "literature":
         return f"literature.{routing.get('op')}"
     if routing.get("method") == "save_result":

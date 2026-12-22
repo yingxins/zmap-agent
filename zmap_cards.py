@@ -85,6 +85,13 @@ CARDS = (
              "按 ZMAP 的方式预处理", "数据有没有标准化过",
              "preprocess my data", "normalize and log-transform the counts", "log-normalize the data",
              "select highly variable genes", "is the data already normalized")),
+    Card("qc_filter", "去掉低质量的细胞和基因", "按 scanpy 的 filter_cells / filter_genes 去掉低质量细胞和基因：先看每个细胞的基因数和 counts、每个基因在多少细胞里检出的分布，拖动阈值看会去掉多少，再另存为新文件。",
+         "去掉低质量的细胞和基因", "remove low-quality cells and genes", title_en="Remove low-quality cells and genes",
+         summary_en="Remove low-quality cells and genes the scanpy way (filter_cells / filter_genes): look at the distributions of genes and counts per cell and cells per gene, drag the thresholds to see what would go, then save a new file.",
+         cue="去掉低质量的细胞和基因", cue_en="remove low-quality cells and genes", action="qc", upload=True, examples=(
+             "去掉低质量的细胞和基因", "过滤掉基因数太少的细胞", "去掉只在很少细胞里表达的基因", "做一下质控过滤", "min_genes 200 min_cells 3",
+             "remove low-quality cells and genes", "filter cells with few genes", "filter genes expressed in few cells",
+             "run QC filtering", "sc.pp.filter_cells and filter_genes")),
     Card("literature", "文献检索（Europe PMC / PubMed）", "在免费文献库里搜一个基因、细胞类型或条件的论文：先确认检索词，再列出摘要里的原句、本机模型带出处的概括，并和 ZMAP 的表达对照。只发送检索词，不发送数据。",
          "cdx4 在尾芽的表达，文献怎么说", "what do papers say about cdx4 in the tailbud", title_en="Literature search (Europe PMC / PubMed)",
          summary_en="Search free literature databases for a gene, cell type or condition: confirm the query, then see the abstracts' own sentences, a cited summary by the local model, and a comparison with ZMAP expression. Only the search terms are sent, never data.",
@@ -216,7 +223,7 @@ STEPS = {
     "plot_embedding": "embedding|upload_analysis", "differential_expression": "differential|upload_analysis",
     "compare_reference": "upload_analysis", "distribution": "router", "pca_permutation": "upload_analysis",
     "annotation_threshold": "upload_analysis", "gene_panels": "upload_analysis", "celltype_crosstab": "upload_analysis",
-    "batch_effect": "batch", "batch_correction": "harmony", "pseudobulk_de": "differential", "preprocess": "preprocess", "literature": "literature",
+    "batch_effect": "batch", "batch_correction": "harmony", "pseudobulk_de": "differential", "preprocess": "preprocess", "literature": "literature", "qc_filter": "qc",
     "differential_abundance": "differential", "zmap_markers": "markers", "help": "help", "zmap_expression": "router",
     "chitchat": "thanks", "metadata": "router|file_lookup",
 }
@@ -252,7 +259,7 @@ def cue(card):
 
 HELP_GROUPS = (   # (section, [(subgroup or None, [card keys])]) — the menu that 「hello」「你能做什么」 shows
     ("Data Processing", [
-        ("质控与预处理", ["metadata", "distribution", "doublets", "preprocess"]),
+        ("质控与预处理", ["metadata", "distribution", "qc_filter", "doublets", "preprocess"]),
         ("降维与批次", ["plot_embedding", "compute_embedding", "pca_permutation", "batch_effect", "batch_correction"]),
         ("差异分析", ["differential_expression", "pseudobulk_de", "differential_abundance"]),
     ]),
@@ -266,6 +273,7 @@ HELP_GROUPS = (   # (section, [(subgroup or None, [card keys])]) — the menu th
 SHORT = {    # one line per entry in the menu (the cards' own summaries are longer: they also feed the matcher)
     "metadata": "数细胞、基因和各组的数量，列出列名和取值",
     "distribution": "数值列的分布图，拖动阈值可以另存过滤后的文件",
+    "qc_filter": "看基因数和 counts 的分布，拖动阈值去掉低质量的细胞和基因",
     "doublets": "用 Scrublet / scDblFinder 算双细胞分数",
     "preprocess": "确认原始 counts 所在的层，再做 normalize、log1p、HVG 和 scale",
     "plot_embedding": "画文件里已有的 UMAP 或 PCA，按列或基因着色",

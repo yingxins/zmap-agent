@@ -396,3 +396,10 @@
 {"id":"lit-draft-waits","tags":["literature","multiturn"],"turns":[{"text":"cdx4 的论文","expect":{"route":"literature.question"}},{"text":"你能做什么","expect":{"route":"help"}},{"text":"确认","expect":{"route":"literature.result"}}],"note":"中间插一句别的，检索草稿还在"}
 {"id":"fb-zmap-stale-celltype","tags":["portal","multiturn","feedback"],"turns":[{"text":"forerunner cells","expect":{}},{"text":"cdx4在zmap上的表达","expect":{"route":"portal","args":{"gene":"cdx4","cell_type":null}}}],"note":"反馈：上一句的细胞类型不应带到新基因的问题里"}
 {"id":"zmap-celltype-then-gene","tags":["portal","multiturn"],"turns":[{"text":"forerunner cells","expect":{}},{"text":"cdx4","expect":{"route":"portal","args":{"gene":"cdx4","cell_type":"forerunner_cells"}}}],"note":"先说细胞类型、被问基因后只回基因：细胞类型保留"}
+
+// ───────── 去掉低质量的细胞和基因（scanpy filter_cells / filter_genes：先看分布，再拖阈值） ─────────
+{"id":"qc-view","tags":["upload","qc"],"upload":"haley","text":"去掉低质量的细胞和基因","expect":{"route":"qc.view","contains":["layers/raw_nolog","1,418","5,350","min_genes=200"]}}
+{"id":"qc-view-en","tags":["upload","qc"],"upload":"haley","text":"filter out cells with few genes and genes expressed in few cells","expect":{"route":"qc.view"}}
+{"id":"qc-thresholds","tags":["upload","qc"],"upload":"haley","text":"min_genes 500 min_cells 5","expect":{"route":"qc.view","contains":["min_genes=500","min_cells=5"]}}
+{"id":"qc-no-file","tags":["qc"],"text":"做一下质控过滤","expect":{"route":"qc.need_file"}}
+{"id":"qc-not-doublets","tags":["upload","qc"],"upload":"haley","text":"算一下双细胞分数","expect":{"route":["ask.doublets","c4.*","doublets*"]},"note":"双细胞不是 QC 过滤"}

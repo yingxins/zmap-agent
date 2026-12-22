@@ -675,6 +675,164 @@ const ZmapPlots = (() => {
 
   /* Literature next to ZMAP: per cell type, a line from 0 to the share of ZMAP cells expressing the gene (left) and
      to the number of abstracts that say it is expressed (filled dot) or not (open dot, right); colour = the group. */
+  /* Low-quality cells and genes (scanpy filter_cells / filter_genes): four histograms on a log scale, each with a
+     draggable lower threshold; the counts of what would go, the UMAP with the removed cells in grey, and a button
+     that saves the filtered copy (zmap_qc.apply). */
+  function qcFilter(Plotly, host, controls, caption, chart, hooks) {
+    const toLog = v => Math.log10(1 + Math.max(0, v));
+    const fromLog = v => Math.max(0, Math.round(10 ** v - 1));
+    const thresholds = {};
+    const all = {};
+    const grid = element('div', '', 'zmap-qc-grid');
+    host.append(grid);
+    const total = element('p', '', 'zmap-plot-counts');
+    const save = element('button', t('按这些阈值另存为新的 h5ad（原文件不变）'));
+    save.type = 'button';
+    save.className = 'zmap-plot-action';
+    if (hooks.applyFilter) controls.append(save);
+    caption.before(total);
+    caption.textContent = '';
+    let linked = null;
+    if (chart.linked) {
+      const lx = decodeArray(chart.linked.x, Float32Array), ly = decodeArray(chart.linked.y, Float32Array);
+      const heading = element('p', chart.linked.title, 'zmap-plot-reading');
+      const div = element('div', '', 'zmap-plot-linked');
+      caption.before(heading, div);
+      const size2 = layout(460);
+      size2.margin = {l: 10, r: 10, t: 10, b: 10};
+      size2.xaxis = {visible: false, scaleanchor: 'y'};
+      size2.yaxis = {visible: false};
+      size2.legend = {font: {size: 11}, itemsizing: 'constant'};
+      size2.dragmode = 'pan';
+      let pending = null;
+      linked = {
+        update(keep) {
+          if (pending) cancelAnimationFrame(pending);
+          pending = requestAnimationFrame(() => {
+            pending = null;
+            const kept = {x: [], y: []}, gone = {x: [], y: []};
+            for (let i = 0; i < lx.length; i++) (keep[i] ? kept : gone).x.push(lx[i]), (keep[i] ? kept : gone).y.push(ly[i]);
+            Plotly.react(div, [
+              {type: 'scattergl', mode: 'markers', name: t('去掉（{0}）', gone.x.length.toLocaleString()), x: gone.x, y: gone.y,
+               marker: {color: '#c9d3d6', size: 4}, hoverinfo: 'skip'},
+              {type: 'scattergl', mode: 'markers', name: t('保留（{0}）', kept.x.length.toLocaleString()), x: kept.x, y: kept.y,
+               marker: {color: '#2f6f8f', size: 4, opacity: 0.8}, hoverinfo: 'skip'}], size2, config);
+          });
+        },
+      };
+    }
+
+    function cellsKept() {
+      const genes = all.min_genes, counts = all.min_counts;
+      const keep = new Uint8Array(chart.n_cells);
+      for (let i = 0; i < keep.length; i++) keep[i] = genes[i] >= thresholds.min_genes && counts[i] >= thresholds.min_counts ? 1 : 0;
+      return keep;
+    }
+    function summarize() {
+      const keep = cellsKept();
+      let cells = 0;
+      for (const k of keep) cells += k;
+      let genes = 0;
+      for (let i = 0; i < chart.n_genes; i++)
+        if (all.min_cells[i] >= thresholds.min_cells && all.min_gene_counts[i] >= thresholds.min_gene_counts) genes += 1;
+      total.textContent = t('保留 {0} / {1} 个细胞，约 {2} / {3} 个基因（基因按全部细胞计；保存时在保留的细胞上重新算）。',
+        cells.toLocaleString(), chart.n_cells.toLocaleString(), genes.toLocaleString(), chart.n_genes.toLocaleString());
+      save.disabled = cells === 0 || genes === 0 || (cells === chart.n_cells && genes === chart.n_genes);
+      if (linked) linked.update(keep);
+    }
+
+    const ticks = [0, 1, 3, 10, 30, 100, 300, 1000, 3000, 10000, 30000, 100000, 300000, 1000000];
+    const draws = chart.panels.map(panel => {
+      all[panel.key] = decodeArray(panel.all_values, Float32Array);
+      thresholds[panel.key] = panel.threshold;
+      let high = 0;
+      for (const v of all[panel.key]) if (v > high) high = v;
+      const top = toLog(high) * 1.04 || 1;
+      const box = element('div', '', 'zmap-qc-panel');
+      const head = element('div', '', 'zmap-qc-head');
+      const title = element('b', panel.label);
+      const field = element('label', t('下限'));
+      const input = element('input');
+      input.type = 'number'; input.min = '0'; input.step = '1'; input.value = panel.threshold;
+      field.append(input);
+      head.append(title, field);
+      const plot = element('div', '', 'zmap-qc-plot');
+      const note = element('p', '', 'zmap-qc-note');
+      box.append(head, plot, note);
+      grid.append(box);
+      const values = all[panel.key];
+      const shown = [];                                          // log ticks, thinned so the labels never crowd
+      for (const v of ticks) if (toLog(v) <= top && (!shown.length || toLog(v) - toLog(shown[shown.length - 1]) >= top / 7)) shown.push(v);
+      const size = layout(200);
+      size.margin = {l: 44, r: 10, t: 14, b: 36};
+      size.showlegend = false;
+      size.bargap = 0;
+      size.xaxis = {...size.xaxis, range: [0, top], tickvals: shown.map(toLog), ticktext: shown.map(v => v.toLocaleString()), zeroline: false};
+      size.yaxis = {...size.yaxis, title: {text: panel.axis === 'cells' ? t('细胞数') : t('基因数'), font: {size: 11}}, rangemode: 'tozero'};
+      size.dragmode = false;
+      const line = () => {
+        const x = toLog(thresholds[panel.key]);
+        return [{type: 'line', xref: 'x', yref: 'paper', x0: x, x1: x, y0: 0, y1: 1, line: {color: '#c2410c', width: 3}, editable: true},
+                {type: 'rect', xref: 'x', yref: 'paper', y0: 0, y1: 1, x0: 0, x1: x, layer: 'below', fillcolor: 'rgba(120,120,120,.13)',
+                 line: {width: 0}, editable: false}];
+      };
+      const describe = () => {
+        let gone = 0;
+        for (const v of values) if (v < thresholds[panel.key]) gone += 1;
+        note.textContent = t('低于 {0}：{1} 个{2}（{3}%），中位数 {4}', thresholds[panel.key].toLocaleString(), gone.toLocaleString(),
+          panel.axis === 'cells' ? t('细胞') : t('基因'), values.length ? (100 * gone / values.length).toFixed(1) : '0',
+          Math.round(panel.median).toLocaleString());
+        input.value = thresholds[panel.key];
+      };
+      let syncing = false;
+      const set = value => {
+        if (!Number.isFinite(value)) return;
+        thresholds[panel.key] = Math.max(0, Math.round(value));
+        describe();
+        summarize();
+        syncing = true;
+        Plotly.relayout(plot, {shapes: line()}).finally(() => { syncing = false; });
+      };
+      // a histogram of every value on the log axis (small values stay visible, unlike a violin's thin tail)
+      const bins = 60, width = top / bins;
+      const heights = new Array(bins).fill(0);
+      for (const v of values) heights[Math.min(bins - 1, Math.floor(toLog(v) / width))] += 1;
+      const centres = heights.map((_, i) => (i + 0.5) * width);
+      const unitName = panel.axis === 'cells' ? t('细胞') : t('基因');
+      const trace = {type: 'bar', x: centres, y: heights, width: width * 0.96, marker: {color: 'rgba(47,111,143,.55)'},
+        text: centres.map((c, i) => t('{0}–{1}：{2} 个{3}', fromLog(c - width / 2).toLocaleString(), fromLog(c + width / 2).toLocaleString(),
+          heights[i].toLocaleString(), unitName)), textposition: 'none', hovertemplate: '%{text}<extra></extra>', name: ''};
+      return Plotly.react(plot, [trace], {...size, shapes: line()}, {...config, edits: {shapePosition: true}}).then(() => {
+        // drawn before the grid has its final width: follow the panel's size
+        if (window.ResizeObserver) new ResizeObserver(() => Plotly.Plots.resize(plot)).observe(plot);
+        describe();
+        plot.on('plotly_relayout', event => {
+          if (syncing) return;
+          const moved = event['shapes[0].x0'] ?? event['shapes[0].x1'];
+          if (moved !== undefined) set(fromLog(Number(moved)));
+        });
+        input.addEventListener('change', () => set(Number(input.value)));
+        return {key: panel.key, set};
+      });
+    });
+    return Promise.all(draws).then(setters => {
+      summarize();
+      save.addEventListener('click', async () => {
+        save.disabled = true;
+        const original = save.textContent;
+        save.textContent = t('正在保存…');
+        try {
+          await hooks.applyFilter({kind: 'qc', upload_id: chart.upload_id, thresholds: {...thresholds}});
+        } finally {
+          save.textContent = original;
+          summarize();
+        }
+      });
+      host.zmapQC = {get: () => ({...thresholds, text: total.textContent}),
+                     set: (key, value) => setters.find(s => s.key === key)?.set(value)};
+    });
+  }
+
   /* Literature next to ZMAP, three lollipops per cell type: the share of ZMAP cells expressing the gene, the ZMAP
      studies in which it is a marker of that cell type, and the abstracts saying it is (filled) or is not (open)
      expressed there. Colour = the group (agree / ZMAP only / papers only). */
@@ -1278,6 +1436,7 @@ const ZmapPlots = (() => {
       else if (chart.kind === 'volcano') await volcano(Plotly, host, caption, chart);
       else if (chart.kind === 'abundance') await abundance(Plotly, host, caption, chart);
       else if (chart.kind === 'literature_compare') await literatureCompare(Plotly, host, caption, chart);
+      else if (chart.kind === 'qc_filter') await qcFilter(Plotly, host, controls, caption, chart, {applyFilter});
       else if (chart.kind === 'hvg') await hvg(Plotly, host, caption, chart);
       else if (chart.kind === 'ma') await maPlot(Plotly, host, caption, chart);
       else if (chart.kind === 'expression_heatmap') await expressionHeatmap(Plotly, host, caption, chart);

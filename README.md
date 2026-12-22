@@ -134,6 +134,17 @@ values run every combination (up to 9) and are shown side by side. Keys carry th
 - **Next steps**: after an evaluation, "what should I do next?" says which parameter of the method to change for the
   next round, or which other method to compare (or that it is over-corrected, or done).
 
+### Low-quality cells and genes
+
+"remove low-quality cells and genes", "去掉低质量的细胞和基因", "min_genes 500 min_cells 5". The four scanpy QC
+metrics are computed on this computer from the raw-count matrix: genes detected and total counts per cell
+(`filter_cells(min_genes / min_counts)`), and cells detected and total counts per gene (`filter_genes(min_cells /
+min_counts)`). Each is drawn as a histogram on a log axis with a draggable red line for its minimum (starting at
+the scanpy tutorial's min_genes=200 and min_cells=3, or the values in the message); the counts of what would go
+update as you drag, and the UMAP shows the removed cells in grey. "Save" writes a filtered copy as a new upload —
+the original is never changed — recounting the gene metrics on the kept cells, as when filter_cells runs before
+filter_genes.
+
 ### Preprocessing
 
 "preprocess my data" (「预处理」) follows zmap-tools' `preprocess_adata_query` and asks first:
@@ -284,6 +295,7 @@ development tool for a setup that has them. See `eval/README.md`.
 | `zmap_de.py`, `zmap_differential.py` | differential expression (plan, methods, plots) and abundance (propeller, Milo, scCODA) |
 | `zmap_preprocess.py` | preprocessing: raw-count detection, normalize / log1p / HVG / scale, writing the new file |
 | `zmap_analysis.py`, `zmap_markers.py`, `zmap_pca_test.py`, `zmap_filter.py`, `zmap_gene_panels.py` | local analyses |
+| `zmap_qc.py` | low-quality cells and genes: scanpy QC metrics, thresholds, the filtered copy |
 | `zmap_literature.py` | literature search: query, Europe PMC / PubMed, evidence sentences, cited summary, comparison with ZMAP |
 | `zmap_portal.py`, `query_*.py` | ZMAP website, cluster and P32 queries |
 | `zmap_i18n.py`, `i18n/` | translations |

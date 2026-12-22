@@ -2349,6 +2349,35 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return ask(context, plan)
 
+    def try_qc(self, tab_id, text, context):
+        """「去掉低质量的细胞和基因」: the four scanpy QC metrics as violins with draggable thresholds; saving
+        writes a filtered copy (zmap_qc)."""
+        import h5py
+        import zmap_qc
+
+        if not zmap_qc.wants_qc(text):
+            return False
+        if not (isinstance(context, dict) and context.get("upload_id")):
+            self.send_json(200, {"message": T("请先在「已上传的数据」里选中一份 h5ad 文件，再说「去掉低质量的细胞和基因」。"),
+                                 "local_metadata": True, "routing": {"method": "qc", "op": "need_file"}})
+            return True
+        try:
+            path, file = current_upload(UPLOADS, "", context)
+            name = file.get("name") if isinstance(file, dict) else str(file)
+            with h5py.File(path, "r") as dataset:
+                chart, summary = zmap_qc.chart(dataset, context["upload_id"], name, text)
+        except zmap_qc.QCError as exc:
+            self.send_json(200, {"message": str(exc), "local_metadata": True, "routing": {"method": "qc", "op": "error"}})
+            return True
+        except (UploadError, OSError, KeyError, ValueError, TypeError) as exc:
+            self.send_json(200, {"message": T("没能读取这份文件的计数矩阵（{0}）。", type(exc).__name__), "local_metadata": True,
+                                 "routing": {"method": "qc", "op": "error"}})
+            return True
+        start = {panel["key"]: panel["threshold"] for panel in chart["panels"]}
+        self.send_json(200, {"message": zmap_qc.message(name, summary, start), "chart": chart, "local_metadata": True,
+                             "routing": {"method": "qc", "op": "view"}})
+        return True
+
     def try_preprocess(self, tab_id, text, context):
         """「预处理」「normalize 一下」: confirm the raw counts and the normalize / log1p / HVG / scale settings first."""
         import h5py
@@ -3051,6 +3080,9 @@ class Handler(BaseHTTPRequestHandler):
         if card.action == "batch_effect":
             if self.try_batch(tab_id, f"{text} 批次效应", context):
                 return True
+        if card.action == "qc":
+            if self.try_qc(tab_id, f"{text} {card_cue(card)}", context):
+                return True
         if card.action == "literature":
             if self.try_literature(tab_id, f"{text} {card_cue(card)}", context):
                 return True
@@ -3163,6 +3195,24 @@ class Handler(BaseHTTPRequestHandler):
         """Save a thresholded copy of an upload as a new upload; the original file is never changed."""
         from zmap_filter import FilterError, apply_threshold, describe_result
 
+        if payload.get("kind") == "qc":                 # the QC view: all four scanpy thresholds at once
+            import zmap_qc
+
+            upload_id = payload.get("upload_id")
+            try:
+                if not isinstance(upload_id, str) or not re.fullmatch(r"[0-9a-f]{32}", upload_id):
+                    raise zmap_qc.QCError(T("过滤请求不完整。"))
+                result = zmap_qc.apply(UPLOADS, upload_id, payload.get("thresholds") or {})
+            except (zmap_qc.QCError, UploadError) as exc:
+                self.send_json(400, {"message": str(exc), "local_metadata": True})
+                return
+            except (OSError, KeyError, TypeError, ValueError, RuntimeError) as exc:
+                self.send_json(500, {"message": T("保存过滤后的文件失败（{0}）。原文件没有改动。", type(exc).__name__),
+                                     "local_metadata": True})
+                return
+            self.send_json(200, {"message": zmap_qc.describe(result), "local_metadata": True,
+                                 "dataset_context": {"upload_id": result["upload_id"], "name": result["name"]}})
+            return
         fields = [payload.get(key) for key in ("upload_id", "table", "column", "op")]
         threshold = payload.get("threshold")
         try:
@@ -3433,7 +3483,10 @@ def step_agent(handler, ask, late=False):
 
     from zmap_harmony import wants_all_methods
 
+    from zmap_qc import wants_qc
+
     if ask.upload and (wants_de(ask.text) or wants_da(ask.text) or wants_preprocess(ask.text) or asks_state(ask.text)
+                       or wants_qc(ask.text)
                        or asks_layer(ask.text) or (wants_all_methods(ask.text) and (
                            getattr(ask.dialog, "pending_harmony", None) or re.search(r"批次|方法|batch|method", ask.text, re.I)))):
         return False                      # 「哪些细胞类型变多了」 → a plan confirmed before it runs; 「Milo 和 scCODA 有什么区别」 → notes
@@ -3716,6 +3769,11 @@ def step_literature(handler, ask):
     return handler.try_literature(ask.tab_id, ask.raw, ask.context, ask.gene_context)
 
 
+def step_qc(handler, ask):
+    """「去掉低质量的细胞和基因」「min_genes 200」: QC distributions and thresholds (zmap_qc)."""
+    return handler.try_qc(ask.tab_id, ask.raw, ask.context)
+
+
 def step_preprocess(handler, ask):
     return bool(ask.upload or getattr(ask.dialog, "pending_preprocess", None)) and \
         handler.try_preprocess(ask.tab_id, ask.raw, ask.context)
@@ -3798,6 +3856,7 @@ ASK_STEPS = (
     ("agent_follow_up", lambda handler, ask: step_agent(handler, ask, late=True)),
     ("thanks", step_thanks),
     ("file_lookup", step_file_lookup),
+    ("qc", step_qc),
     ("preprocess", step_preprocess),
     ("differential", step_differential),
     ("harmony", step_harmony),
