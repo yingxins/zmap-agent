@@ -45,6 +45,8 @@ const ZmapLang = (() => {
       "For example: which species are in obs? Where is cdx4 expressed in the ZMAP reference atlas?",
     "数据表格": "Data table",
     "查看表格（{0} 行）": "View table ({0} rows)",
+    "按这一列排序": "Sort by this column",
+    "按「{0}」排序": "Sort by {0}",
     "{0}–{1}，共 {2} 个时间点": "{0}–{1}, {2} time points",
     "时间点 {0}": "Time points {0}",
     "、": ", ",

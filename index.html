@@ -41,6 +41,8 @@ th { color:var(--quiet); font-weight:650; }
 .dataset-summary th:last-child,.dataset-summary td:last-child { text-align:left; white-space:normal; }
 .metadata-summary th:last-child,.metadata-summary td:last-child { text-align:left; white-space:normal; }
 .literature-table th,.literature-table td { text-align:left; white-space:normal; }
+.formatted a { color:var(--accent); text-underline-offset:.18em; }
+th button.sort { border:0; background:none; padding:0 2px; cursor:pointer; color:var(--accent); font:inherit; }
 .dataset-summary a,.metadata-summary a,#saved-files a { color:var(--accent); text-underline-offset:.18em; }
 #saved-files { display:grid; gap:6px; margin-top:8px; overflow-wrap:anywhere; }
 .file-row { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
@@ -276,12 +278,40 @@ function resultTable(record) {
   }
   const table = document.createElement("table");
   const head = table.createTHead().insertRow();
-  for (const label of record.headings) {
+  record.headings.forEach((label, column) => {
     const cell = document.createElement("th");
     cell.scope = "col";
     cell.textContent = label;
+    if (record.sortable) {
+      // ▲▼ beside each heading: sort the rows by that column (numbers as numbers), again to reverse
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "sort";
+      button.textContent = "↕";
+      button.title = t("按这一列排序");
+      button.setAttribute("aria-label", t("按「{0}」排序", label));
+      button.addEventListener("click", () => {
+        const ascending = record.sortedBy !== column || record.sortDescending;
+        const key = value => {
+          const part = Array.isArray(value) ? value[0] : value;
+          const text = String(part?.label ?? part ?? "");
+          const number = Number(text.replace(/[,%]/g, ""));
+          return text.trim() !== "" && Number.isFinite(number) ? number : text.toLowerCase();
+        };
+        record.rows = [...record.rows].sort((a, b) => {
+          const x = key(a[column]), y = key(b[column]);
+          const order = typeof x === typeof y ? (x < y ? -1 : x > y ? 1 : 0) : (typeof x === "number" ? -1 : 1);
+          return ascending ? order : -order;
+        });
+        record.sortedBy = column;
+        record.sortDescending = !ascending;
+        wrap.replaceWith(resultTable(record));
+      });
+      if (record.sortedBy === column) button.textContent = record.sortDescending ? "▼" : "▲";
+      cell.append(" ", button);
+    }
     head.appendChild(cell);
-  }
+  });
   const body = table.createTBody();
   for (const values of record.rows) {
     const row = body.insertRow();
@@ -346,13 +376,30 @@ function replyTable(record) {
 // Light layout for the plain-text answers (built with DOM nodes, never innerHTML):
 // a short line ending in 「：」/":" is a heading, 「· 」 lines are a list, indented 「1. 」 lines are its numbered
 // sub-steps, 「名称：值」 bullets get the name in bold, and the 「来源 …」 / "Source …" line is set small.
+// 「[PMID 123](https://…)」 in an answer is a link; everything else stays text.
+function appendInline(node, text) {
+  const pattern = /\[([^\]\n]{1,120})\]\((https:\/\/[^\s)]+)\)/g;
+  let at = 0, match;
+  while ((match = pattern.exec(text))) {
+    if (match.index > at) node.append(text.slice(at, match.index));
+    const link = document.createElement("a");
+    link.href = match[2];
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = match[1];
+    node.append(link);
+    at = match.index + match[0].length;
+  }
+  if (at < text.length) node.append(text.slice(at));
+}
+
 function formatMessage(message) {
   const box = document.createElement("div");
   box.className = "summary formatted";
   const text = String(message ?? "");
   if (!/\n/.test(text)) {
     const p = document.createElement("p");
-    p.textContent = text;
+    appendInline(p, text);
     box.appendChild(p);
     return box;
   }
@@ -361,12 +408,13 @@ function formatMessage(message) {
   const heading = line => line.length <= 48 && /[：:]\s*$/.test(line) && !/^\s*[·•]/.test(line) && !/https?:/.test(line);
   const withLabel = (node, value) => {
     const m = value.match(/^([^：:。，,.]{1,24}?)([：:])\s*(.+)$/);
-    if (m && !/^\d/.test(m[1]) && !/https?$/.test(m[1])) {
+    if (m && !/^\d/.test(m[1]) && !/https?$/.test(m[1]) && !/[\[\]“"]/.test(m[1])) {
       const b = document.createElement("span");
       b.className = "label";
       b.textContent = m[1] + m[2];
-      node.append(b, " " + m[3]);
-    } else node.textContent = value;
+      node.append(b, " ");
+      appendInline(node, m[3]);
+    } else appendInline(node, value);
   };
   for (const raw of text.split("\n")) {
     const line = raw.replace(/\s+$/, "");
@@ -376,7 +424,7 @@ function formatMessage(message) {
       let ol = last.querySelector(":scope > ol");
       if (!ol) { ol = document.createElement("ol"); last.appendChild(ol); }
       const li = document.createElement("li");
-      li.textContent = s[2];
+      appendInline(li, s[2]);
       ol.appendChild(li);
     } else if (b) {
       if (!list) { list = document.createElement("ul"); box.appendChild(list); }
@@ -392,7 +440,7 @@ function formatMessage(message) {
       const p = document.createElement("p");
       if (/^(来源|Source)\b|^来源 /.test(line.trim())) p.className = "source";
       else if (first) p.className = "lead";
-      p.textContent = line.trim();
+      appendInline(p, line.trim());
       box.appendChild(p);
       list = null; last = null;
     }
@@ -570,7 +618,10 @@ function addFeedback(item, question, reply) {
         {className: "hint", textContent: ok ? t("已记下，谢谢。之后会用来改进。") : t("没有记下，请再试一次。")}));
     }
     save.addEventListener("click", submit);
-    note.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); submit(); } });
+    note.addEventListener("keydown", event => {
+      // Enter while an input method is composing (pinyin → English letters) picks the candidate; it is not a submit
+      if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); submit(); }
+    });
   });
   item.appendChild(bar);
 }

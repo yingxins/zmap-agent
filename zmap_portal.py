@@ -149,13 +149,41 @@ def load_track(gene, track_url, snapshot, n_cells):
 
 
 def cell_type_distribution(type_ids, labels, levels, bounds):
+    """Per cell type, what the website's dot plot shows: the mean display value (colour) and the share of cells with
+    any expression (dot size), plus the mean among the expressing cells."""
     sizes = np.bincount(type_ids, minlength=len(labels))
     sums = np.bincount(type_ids, weights=levels, minlength=len(labels))
+    positive = np.bincount(type_ids, weights=(levels > 0).astype(np.float64), minlength=len(labels))
     low, high = bounds
     rows = [{"cell_type": labels[group], "n_cells": int(sizes[group]),
-             "mean_display_log_tpm": float(low + (high - low) * sums[group] / (255 * sizes[group]))}
+             "mean_display_log_tpm": float(low + (high - low) * sums[group] / (255 * sizes[group])),
+             "fraction_expressing": float(positive[group] / sizes[group]),
+             "mean_in_expressing": float(low + (high - low) * sums[group] / (255 * positive[group])) if positive[group] else 0.0}
             for group in np.flatnonzero(sizes) if labels[group] != "未注释"]
     return sorted(rows, key=lambda row: (-row["mean_display_log_tpm"], -row["n_cells"], row["cell_type"]))
+
+
+STRONG, MODERATE, WEAK = 0.6, 0.3, 0.1     # share of cells expressing: the dot plot's large, middle and small dots
+
+
+def dotplot_groups(distribution, min_cells=20):
+    """{"strong": […], "moderate": […], "weak": […]} of cell types by the share of their cells that express the gene,
+    as the dot plot's dot sizes read; each list ordered by mean expression. Rows without the share count by colour."""
+    groups = {"strong": [], "moderate": [], "weak": []}
+    top = max((row["mean_display_log_tpm"] for row in distribution), default=0) or 1
+    for row in distribution:
+        if row.get("n_cells", 0) < min_cells:
+            continue
+        share = row.get("fraction_expressing")
+        if share is None:
+            share = row["mean_display_log_tpm"] / top * 0.8
+        if share >= STRONG:
+            groups["strong"].append(row)
+        elif share >= MODERATE:
+            groups["moderate"].append(row)
+        elif share >= WEAK:
+            groups["weak"].append(row)
+    return groups
 
 
 def query(gene, stages=(), cell_type=None, include_umap=False, include_distribution=True):
@@ -197,6 +225,12 @@ def query(gene, stages=(), cell_type=None, include_umap=False, include_distribut
         if tissue_ids is not None:
             fields["tissue"] = tissue_ids[selected]
         columns = {name: b64encode(values.tobytes()).decode("ascii") for name, values in fields.items()}
+        background = None
+        if not selected.all():                      # the rest of ZMAP in grey under the selected cells
+            rest = np.flatnonzero(~selected)
+            rest = rest[:: max(1, len(rest) // 150_000)]
+            background = {"x": b64encode(xy[rest, 0].astype("<f4").tobytes()).decode("ascii"),
+                          "y": b64encode(xy[rest, 1].astype("<f4").tobytes()).decode("ascii")}
         result["umap"] = {"kind": "umap", "title": T("{0} · ZMAP 参考图谱表达 UMAP", symbol), "source": T(REFERENCE_SOURCE),
                           "source_url": PORTAL, "scope": scope, "columns": columns,
                           "reading": T("每个点代表一个细胞。颜色显示官网的 RNA 表达量，单位为 log(TPM)。"),
@@ -204,6 +238,8 @@ def query(gene, stages=(), cell_type=None, include_umap=False, include_distribut
                           "bounds": list(bounds),
                           "palette": [f"#{r:02x}{g:02x}{b:02x}" for r, g, b in palette],
                           "extent": [xy.min(axis=0).tolist(), xy.max(axis=0).tolist()]}
+        if background:
+            result["umap"]["background"] = background
     return result
 
 

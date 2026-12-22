@@ -384,7 +384,10 @@ class Dialog:
             gene = known_hint
         if workflow != previous and workflow in {"atlas", "portal", "expression", "promoter"}:
             draft.pop("cell_type", None)
-        if gene and draft.get("gene") and gene != draft["gene"]:
+        bare_gene = gene and len(re.sub(re.escape(gene), "", lower, flags=re.I).strip(" ，,。.?？呢吧")) <= 2
+        if gene and gene != draft.get("gene") and not cell_type and (draft.get("gene") or not bare_gene):
+            # 「cdx4 在 ZMAP 上的表达」 after a question about another gene, or about none: that question's cell type
+            # is not this one's. A bare 「cdx4」 answering 「查哪个基因」 keeps it.
             draft.pop("stages", None)
             draft.pop("cell_type", None)
         if all_stages:
@@ -1633,6 +1636,34 @@ def format_timepoints(hours):
     return T("{0:g}–{1:g} hpf（{2} 个时间点）", hours[0], hours[-1], len(hours))
 
 
+def dotplot_summary(distribution, limit=8):
+    """Where the gene is expressed, read like the dot plot: by the share of cells expressing (dot size), then by the
+    mean (colour) — so a cell type with many expressing cells is named even if a few others have a higher mean."""
+    from zmap_portal import dotplot_groups
+
+    if len(distribution) == 1:
+        row = distribution[0]
+        return [T("· {0}：平均表达显示值约 {1:.1f}，{2:.0%} 的细胞有表达。", row["cell_type"], row["mean_display_log_tpm"],
+                  row.get("fraction_expressing", 0))]
+    groups = dotplot_groups(distribution)
+
+    def names(rows):
+        shown = "、".join(T("{0}（{1:.0%}，{2:.1f}）", r["cell_type"], r.get("fraction_expressing", 0), r["mean_display_log_tpm"])
+                         for r in rows[:limit])
+        return shown + (T(" 等 {0} 个", len(rows)) if len(rows) > limit else "")
+    lines = []
+    if groups["strong"]:
+        lines.append(T("· 大多数细胞表达（≥60%）：{0}", names(groups["strong"])))
+    if groups["moderate"]:
+        lines.append(T("· 部分细胞表达（30–60%）：{0}", names(groups["moderate"])))
+    if groups["weak"]:
+        lines.append(T("· 少数细胞表达（10–30%）：{0}", names(groups["weak"])))
+    if not lines:
+        lines.append(T("· 没有哪种细胞类型里超过 10% 的细胞有表达。"))
+    lines.append(T("（括号里是表达细胞比例和平均表达显示值。）"))
+    return lines
+
+
 def summarize_assay(data):
     gene = data["gene"]["gene_symbol"]
     if data["analysis"] == "portal_expression":
@@ -1643,16 +1674,12 @@ def summarize_assay(data):
         distribution = data.get("expression_by_cell_type", [])
         reply = {"message": message}
         if distribution:
-            first, *remaining = distribution
-            if remaining and round(first["mean_display_log_tpm"], 1) != round(remaining[-1]["mean_display_log_tpm"], 1):
-                leaders = "、".join(T("{0}（约 {1:.1f}）", row['cell_type'], row['mean_display_log_tpm']) for row in distribution[:3])
-                reply["message"] += T("\n平均表达显示值较高的细胞类型包括 {0}。", leaders)
-            elif not remaining:
-                reply["message"] += T("\n{0} 的平均表达显示值约为 {1:.1f}。", first['cell_type'], first['mean_display_log_tpm'])
-            reply["message"] += T("\n表达量为从官网着色估算的 log(TPM) 显示值。")
+            reply["message"] += "\n" + "\n".join(dotplot_summary(distribution))
+            reply["message"] += T("\n表达量为从官网着色估算的 log(TPM) 显示值；表达细胞比例是显示值大于 0 的细胞占比，相当于气泡图里点的大小。")
             reply["table"] = {"kind": "metadata_summary",
-                              "headings": [T("细胞类型"), T("平均表达显示值（约 log(TPM)）"), T("参考细胞数")],
-                              "rows": [[row["cell_type"], f"{row['mean_display_log_tpm']:.1f}", f"{row['n_cells']:,}"]
+                              "headings": [T("细胞类型"), T("平均表达显示值（约 log(TPM)）"), T("表达细胞比例"), T("参考细胞数")],
+                              "rows": [[row["cell_type"], f"{row['mean_display_log_tpm']:.1f}",
+                                        f"{row.get('fraction_expressing', 0):.0%}", f"{row['n_cells']:,}"]
                                        for row in distribution]}
         return reply, portal_plots(data)
     groups = data["groups"]
@@ -2382,6 +2409,9 @@ class Handler(BaseHTTPRequestHandler):
 
         dialog = self.server.dialog_for(tab_id)
         routing = {"method": "literature"}
+        last = getattr(dialog, "literature_last", None)
+        topic = current_topic(dialog)
+        on_literature = last is not None and topic is not None and topic.kind == "literature"
 
         def ask(request, message=None):
             dialog.pending_literature = request
@@ -2390,9 +2420,17 @@ class Handler(BaseHTTPRequestHandler):
                                  "routing": {**routing, "op": "question"}})
             return True
 
+        def among():
+            message, _ = lit.among(last["found"], last["request"], text, dialog.genes)
+            self.send_json(200, {"message": message, "local_metadata": True, "routing": {**routing, "op": "among"}})
+            return True
+
         waiting, dialog.pending_literature = getattr(dialog, "pending_literature", None), None
         if waiting is not None:
             lower = normalized(text)
+            if last is not None and lit.asks_among(text):
+                dialog.pending_literature = waiting      # 「哪两篇显示…」 asks about the last results; the draft stays
+                return among()
             if lit.update(waiting, text, dialog.genes):
                 return ask(waiting)
             if CANCEL.search(lower):
@@ -2400,17 +2438,19 @@ class Handler(BaseHTTPRequestHandler):
                 return True
             if CONFIRM.search(lower) or re.fullmatch(r"\s*(?:搜吧|搜|搜索|开始搜|search|go ahead)\s*[。.!！]?\s*", text, re.I):
                 return self.run_literature(dialog, text, waiting)
-        last = getattr(dialog, "literature_last", None)
-        topic = current_topic(dialog)
-        on_literature = last is not None and topic is not None and topic.kind == "literature"
+            if not lit.wants_literature(text):
+                dialog.pending_literature = waiting      # something else in between: the draft waits
+                return False
         number = lit.paper_number(text) if last is not None else None
         if number is not None and (on_literature or lit.wants_literature(text)):
             self.send_json(200, {"message": lit.paper_detail(last["found"], number), "local_metadata": True,
                                  "routing": {**routing, "op": "paper"}})
             return True
+        if last is not None and lit.asks_among(text) and (on_literature or lit.wants_literature(text)):
+            return among()
         if on_literature and not lit.wants_literature(text):
             request = copy.deepcopy(last["request"])     # 「只看 2015 年以后」「加上 RA」 right after a search
-            if re.search(r"只看|只要|加上|加入|去掉|不要|预印本|\d{4}\s*年|最近|篇|(?<![a-z])(?:only|since|after|before|add|remove|"
+            if re.search(r"只看|只要|只搜|加上|加入|去掉|不要|预印本|\d{4}\s*年|最近|篇|(?<![a-z])(?:only|since|after|before|add|remove|"
                          r"without|preprints?|papers)(?![a-z])", text, re.I) and lit.update(request, text, dialog.genes):
                 return ask(request, T("在上一次检索的基础上改："))
         if not lit.wants_literature(text):
@@ -2426,6 +2466,10 @@ class Handler(BaseHTTPRequestHandler):
             fallback = last["request"]["genes"][0]
         request = lit.parse(text, dialog.genes, fallback)
         if lit.empty(request):
+            genes, types, mode = lit.from_recent(dialog.recent, dialog.genes)   # 「文献怎么说」 about the last answer
+            if genes or types:
+                request.update(genes=genes, types=types, gene_mode=mode, words=[], zebrafish=True)
+                return ask(request, T("按上一个问题来搜："))
             self.send_json(200, {"message": lit.need_terms(), "local_metadata": True, "routing": {**routing, "op": "need_terms"}})
             return True
         return ask(request)

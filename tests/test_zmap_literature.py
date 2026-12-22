@@ -62,6 +62,32 @@ class LiteratureTests(unittest.TestCase):
         self.assertEqual(request["size"], 30)
         self.assertFalse(lit.update(request, "确认", self.genes))
 
+    def test_only_and_new_request_replace(self):
+        request = lit.parse("cdx4 在 hindbrain 的表达，文献", self.genes)
+        self.assertTrue(lit.update(request, "cdx4在forerunner cell上的表达", self.genes))
+        self.assertEqual(request["types"], [["CellType", "forerunner_cells"]])       # replaced, not added
+        request["types"].append(["Tissue", "hindbrain"])
+        self.assertTrue(lit.update(request, "组织类型只搜forerunner cells", self.genes))
+        self.assertEqual(request["types"], [["CellType", "forerunner_cells"]])
+
+    def test_among_last_results(self):
+        request = lit.parse("cdx4 文献", self.genes)
+        found = lit.search(request)
+        message, hits = lit.among(found, request, "哪两篇论文显示 cdx4 在尾芽有表达", self.genes)
+        self.assertEqual(hits, [0, 1])
+        self.assertIn("PMID 90000001", message)
+        self.assertTrue(lit.asks_among("哪两篇论文显示cdx4在hindbrain上有表达"))
+        self.assertTrue(lit.asks_among("which papers show cdx4 in the tailbud"))
+
+    def test_from_recent(self):
+        recent = [{"question": "如果我想研究notochord,我该关注哪些基因",
+                   "reply": "建议优先研究的基因：1. shha：7/7 项研究支持 2. loxl5b：6/7 项研究支持"}]
+        genes, types, mode = lit.from_recent(recent, self.genes)
+        self.assertEqual((genes, types, mode), (["shha", "loxl5b"], [["CellType", "notochord"]], "any"))
+        request = lit.parse("文献怎么说", self.genes)
+        request.update(genes=genes, types=types, gene_mode=mode, words=[], zebrafish=True)
+        self.assertEqual(lit.query(request), '(shha OR loxl5b) AND notochord AND (zebrafish OR "danio rerio")')
+
     def test_search_cache_and_evidence(self):
         request = lit.parse("cdx4 在尾芽里的表达，文献怎么说", self.genes)
         found = lit.search(request)
@@ -106,22 +132,27 @@ class LiteratureTests(unittest.TestCase):
     def test_compare_with_zmap(self):
         request = lit.parse("cdx4 文献", self.genes)
         found = lit.search(request)
-        distribution = [{"cell_type": name, "mean_display_log_tpm": value} for name, value in (
-            ("forerunner_cells", 6.6), ("tailbud", 6.2), ("mesoderm_progenitor", 5.4), ("adaxial", 4.7),
-            ("presomitic_meso", 4.7), ("spinal_cord_progenitor", 3.0), ("notochord", 2.4), ("somites", 0.6))]
+        distribution = [{"cell_type": name, "mean_display_log_tpm": value, "fraction_expressing": share, "n_cells": 500}
+                        for name, value, share in (
+            ("forerunner_cells", 6.6, 0.95), ("tailbud", 6.2, 0.91), ("mesoderm_progenitor", 5.4, 0.81),
+            ("adaxial", 4.7, 0.76), ("presomitic_meso", 4.7, 0.75), ("spinal_cord_progenitor", 2.7, 0.45),
+            ("notochord", 2.4, 0.12), ("somites", 0.6, 0.05))]
         lines, facts = lit.compare("cdx4", found["papers"], request, distribution)
         self.assertEqual(sorted(facts["agree"]), ["forerunner_cells", "presomitic_meso", "tailbud"])
         self.assertTrue(any(item.startswith("notochord") for item in facts["absent_agree"]))   # "not detected in the notochord"
         self.assertNotIn("somites", " ".join(facts["papers_only"]))     # 「somites fail to form」 is a phenotype
-        self.assertEqual(facts["zmap_only"], ["mesoderm_progenitor"])
+        # read like the dot plot: spinal_cord_progenitor (45% of its cells) counts, though five others have higher means
+        self.assertEqual(facts["zmap_only"], ["mesoderm_progenitor", "adaxial", "spinal_cord_progenitor"])
+        self.assertIn("spinal_cord_progenitor（45%）", lines[0])
 
     def test_report_and_paper(self):
         request = lit.parse("cdx4 在尾芽里的表达，文献怎么说", self.genes)
         found = lit.search(request)
         items = lit.evidence(found["papers"], request)
-        text = lit.report("q", request, found, items, [("cdx4 在尾芽表达", [1])], [])
-        self.assertIn("· cdx4 在尾芽表达 [1]", text)
-        self.assertIn("PMID 90000001", text)
+        text = lit.report("q", request, found, items, [("cdx4 在尾芽表达", [1, 2])], [])
+        self.assertIn("· cdx4 在尾芽表达 — [PMID 90000001](https://pubmed.ncbi.nlm.nih.gov/90000001/)、"
+                      "[PMID 90000002](https://pubmed.ncbi.nlm.nih.gov/90000002/)", text)
+        self.assertNotIn("论文 #", text)
         row = lit.table(found)["rows"][2]
         self.assertEqual(row[4][0]["href"], "https://doi.org/10.1101/test.3")
         self.assertIn("Kupffer's vesicle precursors", lit.paper_detail(found, 3))

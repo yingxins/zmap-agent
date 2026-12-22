@@ -328,6 +328,10 @@ const ZmapPlots = (() => {
     const typeIds = decode(chart.columns.type, Uint8Array);
     const tissueIds = chart.columns.tissue ? decode(chart.columns.tissue, Uint8Array) : null;
     const levels = decode(chart.columns.color, Uint8Array);
+    // the rest of ZMAP in grey: cells outside the server's selection (a cell type or stage asked for) and, when the
+    // menus narrow the view, the cells they leave out — as on the threshold view
+    const restX = chart.background ? decode(chart.background.x, Float32Array) : null;
+    const restY = chart.background ? decode(chart.background.y, Float32Array) : null;
     const uniqueTimes = [...new Set(timeIds)].sort((a, b) => a - b);
     const uniqueTypes = [...new Set(typeIds)].sort((a, b) => a - b);
     const stage = select(t('发育时间'), [['', t('全部时间点')], ...uniqueTimes.map(i => [i, `${chart.timepoints[i]} hpf`])]);
@@ -391,7 +395,12 @@ const ZmapPlots = (() => {
       const trace = {type: useGL ? 'scattergl' : 'scatter', mode: 'markers', x: pick(x), y: pick(y),
         marker: {color: pick(levels), size: count > 150_000 ? 2 : 3, colorscale: scale,
           cmin: 0, cmax: 255, showscale: count > 0, colorbar}, hoverinfo: 'none', showlegend: false};
-      return Plotly.react(host, [trace], size, config).then(() => {
+      const grey = [];
+      const greyTrace = (gx, gy, name) => ({type: useGL ? 'scattergl' : 'scatter', mode: 'markers', x: gx, y: gy, name,
+        marker: {color: '#d5dde0', size: 2.5}, hoverinfo: 'skip', showlegend: false});
+      if (useGL && restX) grey.push(greyTrace(restX, restY, t('ZMAP 参考')));
+      if (useGL && (hour !== '' || label !== '')) grey.push(greyTrace(x, y, t('ZMAP 参考')));
+      return Plotly.react(host, [...grey, trace], size, config).then(() => {
         if (version === drawVersion) return refreshLabels();
       }, error => {
         if (!useGL) throw error;
@@ -411,6 +420,7 @@ const ZmapPlots = (() => {
       host.on('plotly_hover', event => {
         const point = event.points[0];
         if (!point) return;
+        if (point.curveNumber !== host.data.length - 1) return;      // a grey reference point
         const index = indices ? indices[point.pointNumber] : point.pointNumber;
         const grade = minimum + levels[index] / 255 * (maximum - minimum);
         const tissue = tissueIds ? t('组织 {0} · ', chart.tissues[tissueIds[index]]) : '';

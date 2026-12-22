@@ -219,6 +219,26 @@ def _free_words(text, genes, types):
     return words[:4]
 
 
+def from_recent(recent, genes):
+    """「文献怎么说」 right after another answer: the gene or cell type that answer was about (its question), with the
+    genes its reply recommends when the question named only a cell type (「研究 notochord 该关注哪些基因」)."""
+    for turn in reversed(recent or []):
+        question = str(turn.get("question") or "")
+        if wants_literature(question):
+            continue
+        found_genes, types = _genes(question, genes), _types(question)
+        if not (found_genes or types):
+            continue
+        if not found_genes:
+            reply = str(turn.get("reply") or "")
+            advised = re.split(r"建议|(?<![a-z])recommend", reply, maxsplit=1, flags=re.I)
+            reply = advised[1] if len(advised) > 1 else reply      # the genes it recommends, else those it lists
+            found_genes = [g for g in _genes(reply, genes) if not g.startswith("zmp")][:5]
+            return found_genes, types[:2], "any"
+        return found_genes[:3], types[:2], "all"
+    return [], [], "all"
+
+
 def parse(text, genes, fallback_gene=None):
     """The request in this message. ``fallback_gene``: the gene of the last answer (「文献里怎么说」 after cdx4)."""
     found_genes = _genes(text, genes)
@@ -241,6 +261,10 @@ def empty(request):
     return not any(request.get(key) for key in ("genes", "types", "phrases", "conditions", "words"))
 
 
+ONLY = re.compile(r"只(?:搜|看|要|查|找|保留|用)(?:一下)?|仅(?:搜|看|查)|(?<![a-z])only(?:\s+(?:search|look\s+for|keep|use))?\s+", re.I)
+AMONG = re.compile(r"哪(?:几|两|三|些|一)?篇|哪些(?:论文|文章|文献|研究)|这些(?:论文|文章|文献)(?:里|中)|(?:之前|刚才|上面)(?:搜|找)?(?:到)?的(?:论文|文章|文献)|"
+                   r"(?<![a-z])(?:which\s+(?:papers?|articles?|studies|ones?)|among\s+(?:these|those|them|the\s+(?:papers|results))|"
+                   r"in\s+(?:these|those|the\s+previous)\s+(?:papers|results|articles))(?![a-z])", re.I)
 ADD = re.compile(r"^\s*(?:再)?(?:加上|加入|加|添加|还要|也要|也看|再看)\s*|^\s*(?:also|add|plus|include)\s+", re.I)
 DROP = re.compile(r"^\s*(?:去掉|删掉|不要|不看|拿掉|去除)\s*|^\s*(?:remove|drop|without|exclude|no)\s+", re.I)
 
@@ -262,6 +286,25 @@ def update(request, text, genes):
     size = _size(text)
     if size:
         request["size"] = size
+    only = ONLY.search(text)
+    if only:                                  # 「组织类型只搜 forerunner cells」「only cdx4」: replace what it names
+        body = text[only.end():]
+        changed = False
+        for key, found in (("genes", _genes(body, genes)), ("types", _types(body)), ("conditions", _conditions(body))):
+            if found:
+                request[key] = found[:3] if key == "genes" else found
+                changed = True
+        if changed:
+            request["gene_mode"] = "all"
+            return json.dumps(request, sort_keys=True) != before
+    named_genes = _genes(text, genes)
+    if named_genes and not ADD.search(text) and not DROP.search(text):
+        # 「cdx4 在 forerunner cell 上的表达」 while a search waits: a new request, keeping years, preprints and size
+        fresh = parse(text, genes)
+        for key in ("genes", "types", "conditions", "stages", "phrases", "words"):
+            request[key] = fresh[key]
+        request["gene_mode"] = "all"
+        return json.dumps(request, sort_keys=True) != before
     drop = DROP.search(text) and not re.search(r"预印本|preprint", text, re.I)
     body = DROP.sub("", ADD.sub("", text)) if (drop or ADD.search(text)) else text
     if drop:
@@ -315,8 +358,11 @@ def query(request, source="europepmc"):
     """The search string for Europe PMC (or PubMed)."""
     pubmed = source == "pubmed"
     parts = []
-    for gene in request["genes"]:
-        parts.append(f"{gene}[tiab]" if pubmed else _quote(gene))
+    genes = [f"{gene}[tiab]" if pubmed else _quote(gene) for gene in request["genes"]]
+    if request.get("gene_mode") == "any" and len(genes) > 1:
+        parts.append("(" + " OR ".join(genes) + ")")
+    else:
+        parts += genes
     if request["types"]:
         terms = []
         for _, name in request["types"]:
@@ -399,6 +445,11 @@ def paper_url(paper):
     if paper.get("doi"):
         return "https://doi.org/" + paper["doi"]
     return f"https://europepmc.org/article/{paper.get('source', 'PPR')}/{paper.get('id', '')}"
+
+
+def link_of(paper):
+    """「[PMID 123](https://pubmed…)」: the page draws it as a link (index.html formatMessage)."""
+    return f"[{ref_of(paper)}]({paper['url']})"
 
 
 def ref_of(paper):
@@ -674,23 +725,36 @@ def named_types(papers, request):
     return counted
 
 
-def compare(gene, papers, request, distribution, top=5):
-    """Lines comparing ZMAP's ranking of cell types for ``gene`` with the types the abstracts name; [] if neither."""
+def compare(gene, papers, request, distribution):
+    """Lines setting ZMAP's dot plot for ``gene`` (share of cells expressing, then mean) against the cell types the
+    abstracts say do or do not express it. A cell type counts as expressing in ZMAP when ≥30% of its cells do."""
+    from zmap_portal import MODERATE
+
     if not distribution:
         return [], {}
-    ranked = [row["cell_type"] for row in distribution]
-    value = {row["cell_type"]: row["mean_display_log_tpm"] for row in distribution}
+    row_of = {row["cell_type"]: row for row in distribution}
+
+    def share(name):
+        row = row_of[name]
+        return row.get("fraction_expressing", 0.0)
+
+    def shown(name):
+        row = row_of[name]
+        return T("{0}（{1:.0%} 的细胞表达，{2:.1f}）", name, share(name), row["mean_display_log_tpm"])
+
+    expressing = sorted((n for n in row_of if share(n) >= MODERATE and row_of[n]["n_cells"] >= 20),
+                        key=lambda n: (-share(n), -row_of[n]["mean_display_log_tpm"]))
     named = named_types(papers, request)
     try:
         members = tissue_members()
     except Exception:  # noqa: BLE001 — without the portal index only exact cell-type names are compared
         members = {}
-    lines = [T("· ZMAP 里 {0} 平均表达最高的细胞类型：{1}", gene,
-               "、".join(T("{0}（{1:.1f}）", name, value[name]) for name in ranked[:top]))]
+    lines = [T("· ZMAP 里 {0} 在这些细胞类型里有 30% 以上的细胞表达（按气泡图的点大小）：{1}", gene,
+               "、".join(T("{0}（{1:.0%}）", n, share(n)) for n in expressing) or T("没有"))]
     facts = {"agree": [], "papers_only": [], "zmap_only": [], "absent_agree": [], "absent_disagree": []}
     if not named:
         lines.append(T("· 这些摘要里没有描述 {0} 在哪些细胞类型或组织表达的句子，所以没法逐一对照。", gene))
-        facts["zmap_only"] = ranked[:3]
+        facts["zmap_only"] = expressing
         return lines, facts
     positive = sorted(((o, c["pos"]) for o, c in named.items() if c["pos"]), key=lambda item: (-item[1], item[0][1]))
     negative = sorted(((o, c["neg"]) for o, c in named.items() if c["neg"] and not c["pos"]), key=lambda item: item[0][1])
@@ -701,43 +765,44 @@ def compare(gene, papers, request, distribution, top=5):
 
     def where(level, name):
         cells = [name] if level == "CellType" else (members.get(name) or [name])
-        cells = [c for c in cells if c in value]
+        cells = [c for c in cells if c in row_of]
         if not cells:
             return None
-        best = min(cells, key=ranked.index)
+        best = max(cells, key=share)
         covered.update(cells)
-        return (name if best == name else f"{name}→{best}"), ranked.index(best) + 1, value[best]
+        label = name if best == name else f"{name}→{best}"
+        return label, best
 
     for (level, name), _ in positive:
         found = where(level, name)
         if found is None:
             continue
-        shown, rank, mean = found
-        if rank <= top:
-            facts["agree"].append(shown)
-        else:
-            facts["papers_only"].append(T("{0}（ZMAP 第 {1} 位，{2:.1f}）", shown, rank, mean))
+        label, best = found
+        (facts["agree"] if share(best) >= MODERATE else facts["papers_only"]).append(
+            label if share(best) >= MODERATE else shown(best).replace(best, label, 1))
     for (level, name), _ in negative:
         found = where(level, name)
         if found is None:
             continue
-        shown, rank, mean = found
-        (facts["absent_disagree"] if rank <= top else facts["absent_agree"]).append(
-            T("{0}（ZMAP 第 {1} 位，{2:.1f}）", shown, rank, mean))
-    facts["zmap_only"] = [name for name in ranked[:3] if name not in covered]
+        label, best = found
+        (facts["absent_disagree"] if share(best) >= MODERATE else facts["absent_agree"]).append(
+            shown(best).replace(best, label, 1))
+    facts["zmap_only"] = [name for name in expressing if name not in covered]
     if facts["agree"]:
-        lines.append(T("· 一致：{0} —— ZMAP 和文献都指向这里。", "、".join(facts["agree"])))
+        lines.append(T("· 一致：{0} —— ZMAP 和文献都说这里有表达。", "、".join(facts["agree"])))
     if facts["papers_only"]:
-        lines.append(T("· 文献说有表达、但在 ZMAP 里不在前 {0} 位：{1}。可能是发育时间不同、表达量低，或只在少数细胞里。",
-                       top, "、".join(facts["papers_only"][:5])))
+        lines.append(T("· 文献说有表达，但 ZMAP 里不到 30% 的细胞表达：{0}。可能是发育时间不同，或只在少数细胞里。",
+                       "、".join(facts["papers_only"][:5])))
     if facts["absent_agree"]:
-        lines.append(T("· 文献说没有表达，ZMAP 里也低：{0}。", "、".join(facts["absent_agree"])))
+        lines.append(T("· 文献说没有表达，ZMAP 里也很少：{0}。", "、".join(facts["absent_agree"])))
     if facts["absent_disagree"]:
-        lines.append(T("· 文献说没有表达，但 ZMAP 里在前 {0} 位：{1}。值得看原文的发育时间和检测方法。", top,
+        lines.append(T("· 文献说没有表达，但 ZMAP 里有 30% 以上的细胞表达：{0}。值得看原文的发育时间和检测方法。",
                        "、".join(facts["absent_disagree"])))
     if facts["zmap_only"]:
-        lines.append(T("· ZMAP 里高、但这些摘要没有提到：{0}。没提到不等于文献否定，可能只是这次检索没覆盖到。", "、".join(facts["zmap_only"])))
-    lines.append(T("（对照是按摘要里描述表达的句子和 ZMAP 细胞类型名做的匹配，只说明提到与否，不是对文献结论的判断。）"))
+        lines.append(T("· ZMAP 里有表达、但这些摘要没有提到：{0}。没提到不等于文献否定，可能只是这次检索没覆盖到。",
+                       "、".join(facts["zmap_only"])))
+    lines.append(T("（对照是按摘要里描述表达的句子和 ZMAP 细胞类型名做的匹配，只说明提到与否，不是对文献结论的判断；"
+                   "ZMAP 的比例跨所有发育时间点。）"))
     return lines, facts
 
 
@@ -754,7 +819,8 @@ def describe(request):
         years = f"{request.get('since') or '…'}–{request.get('until') or T('至今')}"
     lines = [T("要在文献库里搜这些（只发送下面的检索词，不会发送你的数据）：")]
     if request["genes"]:
-        lines.append(T("· 基因：{0}", "、".join(request["genes"])))
+        lines.append(T("· 基因（任一）：{0}", "、".join(request["genes"])) if request.get("gene_mode") == "any"
+                     and len(request["genes"]) > 1 else T("· 基因：{0}", "、".join(request["genes"])))
     if request["types"]:
         lines.append(T("· 细胞类型 / 组织：{0}", "、".join(
             T("{0}（{1}）", name, " OR ".join(type_terms(name))) for _, name in request["types"])))
@@ -796,7 +862,6 @@ def report(question, request, found, items, lines, comparison):
     """The reply: what the papers say (summary, then their own sentences), ZMAP next to them, and the list."""
     papers = found["papers"]
     shown = sorted({e["paper"] for e in items})
-    number = {index: i + 1 for i, index in enumerate(range(len(papers)))}
     head = [T("文献检索 · {0}：{1}", found["source"], found["query"]),
             T("共 {0:,} 篇符合，取相关度最高的 {1} 篇；其中 {2} 篇的摘要里有直接相关的句子。", found["hits"], len(papers), len(shown))]
     if found.get("cached"):
@@ -810,8 +875,15 @@ def report(question, request, found, items, lines, comparison):
     if not items:
         parts.append(T("找到的论文摘要里没有同时提到这些词的句子，下面只列出论文，可以说「第 1 篇讲了什么」看摘要。"))
     if lines:
-        summary = [T("文献怎么说（本机模型只根据下面的原句概括，每条后面是它依据的原句编号）：")]
-        summary += [f"· {text} [{', '.join(str(c) for c in cites)}]" for text, cites in lines]
+        summary = [T("文献怎么说（本机模型只根据下面摘要里的原句概括，每条后面是它依据的论文，点击打开）：")]
+        by_n = {e["n"]: e for e in items}
+        for text, cites in lines:
+            refs = []
+            for c in cites:
+                link = link_of(papers[by_n[c]["paper"]])
+                if link not in refs:
+                    refs.append(link)
+            summary.append(f"· {text} — " + "、".join(refs))
         parts.append("\n".join(summary))
     if items:
         quoted = [T("原句（摘自摘要，未改动）：")]
@@ -819,8 +891,8 @@ def report(question, request, found, items, lines, comparison):
             paper = papers[e["paper"]]
             first = (paper["authors"].split(",")[0].strip() if paper["authors"] else "")
             who = T("{0} 等", first) if first and "," in paper["authors"] else first
-            quoted.append(f"[{e['n']}] “{e['text']}” — {who}{', ' if who else ''}{paper['year']}"
-                          f"{', ' + paper['journal'] if paper['journal'] else ''}" + T("（{0}，论文 #{1}）", ref_of(paper), number[e["paper"]]))
+            quoted.append(f"· “{e['text']}” — {who}{', ' if who else ''}{paper['year']}"
+                          f"{', ' + paper['journal'] if paper['journal'] else ''}, {link_of(paper)}")
         parts.append("\n".join(quoted))
     if comparison:
         parts.append("\n".join([T("和 ZMAP 对照：")] + comparison))
@@ -829,8 +901,39 @@ def report(question, request, found, items, lines, comparison):
 
 
 def table(found):
-    return {"kind": "literature", "headings": ["#", T("年份"), T("标题"), T("期刊"), T("链接"), T("备注")],
+    return {"kind": "literature", "sortable": True, "headings": ["#", T("年份"), T("标题"), T("期刊"), T("链接"), T("备注")],
             "rows": [paper_row(n, paper) for n, paper in enumerate(found["papers"], 1)]}
+
+
+def asks_among(text):
+    return bool(AMONG.search(text))
+
+
+def among(found, request, text, genes):
+    """「哪两篇论文显示 cdx4 在 hindbrain 上有表达」: the papers of the last search whose title or abstract has a
+    sentence naming what this message names (its genes, else the last search's, and its cell types / conditions)."""
+    asked_genes = _genes(text, genes) or request["genes"]
+    types = _types(text)
+    conditions = [label for label in _conditions(text)]
+    gene_patterns = [_gene_pattern(g) for g in asked_genes]
+    type_patterns = [_type_pattern(name) for _, name in types]
+    condition_patterns = [re.compile(pattern, re.I) for _, label, _, pattern in CONDITIONS if label in conditions]
+    hits = []
+    for index, paper in enumerate(found.get("papers") or []):
+        matched = [sentence for sentence in sentences(paper["title"] + ". " + paper["abstract"])
+                   if (not gene_patterns or any(p.search(sentence) for p in gene_patterns))
+                   and all(p.search(sentence) for p in type_patterns + condition_patterns)]
+        if matched:
+            hits.append((index, matched[:2]))
+    focus = " + ".join(asked_genes + [n for _, n in types] + conditions)
+    lines = [T("在上一次检索的 {0} 篇论文里，摘要中有句子同时提到 {1} 的有 {2} 篇：", len(found.get("papers") or []), focus, len(hits))]
+    for index, matched in hits:
+        paper = found["papers"][index]
+        lines.append(f"· #{index + 1} {paper['title']} — {paper['year']}, {link_of(paper)}")
+        lines += [f"· “{sentence}”" for sentence in matched]
+    if not hits:
+        lines.append(T("没有。只看了摘要；可以说「搜 {0} 的文献」重新检索。", focus))
+    return "\n".join(lines), [index for index, _ in hits]
 
 
 def paper_detail(found, n):
@@ -840,7 +943,7 @@ def paper_detail(found, n):
     paper = papers[n - 1]
     lines = [T("第 {0} 篇：{1}", n, paper["title"]),
              " · ".join(x for x in (paper["authors"], paper["journal"], paper["year"]) if x),
-             f"{ref_of(paper)} · {paper['url']}" + (T("（开放获取，可读全文）") if paper.get("open_access") else ""),
+             link_of(paper) + (T("（开放获取，可读全文）") if paper.get("open_access") else ""),
              ""]
     if paper.get("preprint"):
         lines.insert(1, T("（预印本，还没有经过同行评审）"))
