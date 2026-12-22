@@ -28,6 +28,7 @@ section,form { border:1px solid var(--line); border-radius:16px; background:whit
 .formatted .lead { font-weight:600; }
 .formatted h4 { margin:12px 0 4px; font-size:14px; font-weight:700; color:var(--ink); }
 .formatted h4:first-child { margin-top:0; }
+.formatted h4.section { margin:14px 0 6px; padding:3px 8px; border-left:3px solid var(--accent); background:#e6f2ef; border-radius:2px; }
 .formatted ul,.formatted ol { margin:0 0 6px; padding-left:1.3em; }
 .formatted li { margin:3px 0; }
 .formatted li ol { margin:4px 0 2px; }
@@ -42,6 +43,7 @@ th { color:var(--quiet); font-weight:650; }
 .metadata-summary th:last-child,.metadata-summary td:last-child { text-align:left; white-space:normal; }
 .literature-table th,.literature-table td { text-align:left; white-space:normal; }
 .formatted a { color:var(--accent); text-underline-offset:.18em; }
+button.show-all { margin:8px 0 2px; font-size:13px; }
 th button.sort { border:0; background:none; padding:0 2px; cursor:pointer; color:var(--accent); font:inherit; }
 .dataset-summary a,.metadata-summary a,#saved-files a { color:var(--accent); text-underline-offset:.18em; }
 #saved-files { display:grid; gap:6px; margin-top:8px; overflow-wrap:anywhere; }
@@ -313,7 +315,8 @@ function resultTable(record) {
     head.appendChild(cell);
   });
   const body = table.createTBody();
-  for (const values of record.rows) {
+  const limit = record.show_first && !record.expanded ? record.show_first : Infinity;
+  for (const values of record.rows.slice(0, limit)) {
     const row = body.insertRow();
     for (const value of values) {
       const cell = row.insertCell();
@@ -343,6 +346,21 @@ function resultTable(record) {
     }
   }
   wrap.appendChild(table);
+  if (record.rows.length > limit) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "secondary show-all";
+    more.textContent = t("显示全部 {0} 篇", record.rows.length.toLocaleString());
+    more.addEventListener("click", () => { record.expanded = true; wrap.replaceWith(resultTable(record)); });
+    wrap.appendChild(more);
+  } else if (record.show_first && record.expanded && record.rows.length > record.show_first) {
+    const fewer = document.createElement("button");
+    fewer.type = "button";
+    fewer.className = "secondary show-all";
+    fewer.textContent = t("只显示前 {0} 篇", record.show_first);
+    fewer.addEventListener("click", () => { record.expanded = false; wrap.replaceWith(resultTable(record)); });
+    wrap.appendChild(fewer);
+  }
   if (record.note || record.note_link) {
     const note = document.createElement("p");
     note.className = "hint";
@@ -420,7 +438,13 @@ function formatMessage(message) {
     const line = raw.replace(/\s+$/, "");
     if (!line.trim()) { list = null; last = null; continue; }
     const s = line.match(step), b = line.match(bullet);
-    if (s && last) {
+    if (/^##\s/.test(line)) {                                  // 「## 标题」: a highlighted section title
+      const h = document.createElement("h4");
+      h.className = "section";
+      appendInline(h, line.replace(/^##\s+/, ""));
+      box.appendChild(h);
+      list = null; last = null;
+    } else if (s && last) {
       let ol = last.querySelector(":scope > ol");
       if (!ol) { ol = document.createElement("ol"); last.appendChild(ol); }
       const li = document.createElement("li");

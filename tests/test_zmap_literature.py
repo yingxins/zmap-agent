@@ -138,12 +138,20 @@ class LiteratureTests(unittest.TestCase):
             ("adaxial", 4.7, 0.76), ("presomitic_meso", 4.7, 0.75), ("spinal_cord_progenitor", 2.7, 0.45),
             ("notochord", 2.4, 0.12), ("somites", 0.6, 0.05))]
         lines, facts = lit.compare("cdx4", found["papers"], request, distribution)
-        self.assertEqual(sorted(facts["agree"]), ["forerunner_cells", "presomitic_meso", "tailbud"])
-        self.assertTrue(any(item.startswith("notochord") for item in facts["absent_agree"]))   # "not detected in the notochord"
-        self.assertNotIn("somites", " ".join(facts["papers_only"]))     # 「somites fail to form」 is a phenotype
+        self.assertEqual(sorted(facts["agree"]), ["forerunner_cells", "notochord", "presomitic_meso", "tailbud"])
         # read like the dot plot: spinal_cord_progenitor (45% of its cells) counts, though five others have higher means
         self.assertEqual(facts["zmap_only"], ["mesoderm_progenitor", "adaxial", "spinal_cord_progenitor"])
-        self.assertIn("spinal_cord_progenitor（45%）", lines[0])
+        self.assertEqual(facts["papers_only"], [])            # 「somites fail to form」 is a phenotype, not expression
+        self.assertIn("· notochord — ZMAP 和摘要都说这里不表达", lines)   # 「not detected in the notochord」, 12% in ZMAP
+        self.assertEqual([line for line in lines if line.startswith("## ")],
+                         ["## ZMAP 和文献一致：", "## ZMAP 有表达，但文献摘要里没有找到：", "## 文献摘要里有，但 ZMAP 里没有表达："])
+        self.assertFalse(any(mark in line for line in lines for mark in "（）()→"))
+        chart = facts["chart"]
+        self.assertEqual(chart["kind"], "literature_compare")
+        self.assertEqual([(r["cell_type"], r["category"]) for r in chart["rows"]][:4],
+                         [("forerunner_cells", "agree"), ("tailbud", "agree"), ("presomitic_meso", "agree"), ("notochord", "agree")])
+        notochord = next(r for r in chart["rows"] if r["cell_type"] == "notochord")
+        self.assertEqual((notochord["positive"], notochord["negative"], notochord["share"]), (0, 1, 0.12))
 
     def test_report_and_paper(self):
         request = lit.parse("cdx4 在尾芽里的表达，文献怎么说", self.genes)

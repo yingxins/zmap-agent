@@ -2501,6 +2501,9 @@ class Handler(BaseHTTPRequestHandler):
                                                 zmap.get("expression_by_cell_type") or [])
             except Exception:  # noqa: BLE001 — no ZMAP portal (offline): the papers alone
                 comparison, facts = [], {}
+        chart = facts.pop("chart", None) if isinstance(facts, dict) else None
+        if chart and chart["rows"]:
+            comparison = [T("## 和 ZMAP 对照：")]      # the chart shows the three groups; the lists stay for follow-ups
         dialog.literature_last = {"request": copy.deepcopy(request), "found": found}
         reply = {"message": lit.report(text, request, found, items, lines, comparison), "local_metadata": True,
                  "routing": {"method": "literature", "op": "result", "source": found["source"], "papers": len(found["papers"]),
@@ -2508,6 +2511,8 @@ class Handler(BaseHTTPRequestHandler):
                  "_topic": lit.topic(request, found, facts)}
         if found["papers"]:
             reply["table"] = lit.table(found)
+        if chart and chart["rows"]:
+            reply["chart"] = chart
         self.send_json(200, reply)
         return True
 
