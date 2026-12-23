@@ -931,6 +931,17 @@ const ZmapPlots = (() => {
           head.append(element('b', kinds[ref.kind] || ''), ' ',
             link(`#${ref.number} ${ref.title}${ref.year ? ' · ' + ref.year : ''} · ${ref.ref}`, ref.url));
           item.append(head, element('q', ref.sentence), element('span', ' ' + ref.where, 'example'));
+          if (ref.figure) {                                     // the sentence is this figure's legend
+            const a = link('', ref.figure.figure_url);
+            const image = element('img', '', 'zmap-lit-thumb');
+            image.src = ref.figure.src;
+            image.alt = `${ref.figure.label} · ${ref.ref}`;
+            image.loading = 'lazy';
+            image.addEventListener('error', () => { a.remove(); });
+            a.title = t('打开原图');
+            a.append(image);
+            item.append(a, element('span', ref.figure.label, 'example'));
+          }
           list.append(item);
         }
         if (!(row.paper_refs || []).length) list.append(element('li', t('这次检索的论文里没有说到这里的句子。')));
@@ -958,6 +969,110 @@ const ZmapPlots = (() => {
         if (!point) return;
         const row = rows.find(r => r.cell_type === point.y);
         if (row) showDetail(row, point.data.xaxis || 'x');
+      });
+    });
+  }
+
+  /* How the studies connect: one row per paper, placed by year; an arrow from a paper to a later one that cites it,
+     coloured by what the two say at a place they share (the same, a follow-up on its role, the opposite: dashed
+     even without a citation, or only a citation). A click on a paper shows its sentences, figures and links. */
+  function studyMap(Plotly, host, caption, chart) {
+    const colours = {same: '#1f7a5c', follows_up: '#2f6fb3', opposite: '#c2410c', cites: '#9aa9ae'};
+    const names = {same: t('相同的发现'), follows_up: t('递进：在前一篇发现表达的地方研究作用'), opposite: t('说法相反'),
+      cites: t('只是引用')};
+    const nodes = chart.nodes;
+    const row = new Map(nodes.map((node, i) => [node.number, nodes.length - 1 - i]));   // the oldest at the top
+    const year = new Map(nodes.map(node => [node.number, Number(node.year) || 0]));
+    const label = node => `#${node.number} ${node.author || ''} · ${node.year}`;
+    const kinds = {pos: t('有表达'), role: t('研究了作用'), neg: t('没有表达')};
+    const annotations = [], shapes = [], traces = [];
+    for (const key of ['same', 'follows_up', 'opposite', 'cites']) {
+      const edges = chart.edges.filter(edge => edge.relation === key);
+      const mid = edges.map(edge => [(year.get(edge.from) + year.get(edge.to)) / 2, (row.get(edge.from) + row.get(edge.to)) / 2]);
+      traces.push({type: 'scatter', mode: 'markers', name: names[key], x: edges.length ? mid.map(m => m[0]) : [null],
+        y: edges.length ? mid.map(m => m[1]) : [null], marker: {size: 9, color: colours[key], symbol: 'square'},
+        hovertemplate: '%{text}<extra></extra>', customdata: edges.map(() => 'edge'),
+        text: edges.map(edge => (edge.cites ? t('#{1} 引用了 #{0}', edge.from, edge.to) : t('#{0} 和 #{1}（没有互相引用）', edge.from, edge.to))
+          + t('：{0}', names[key]) + (edge.places.length ? ` (${edge.places.join(', ')})` : ''))});
+      for (const edge of edges) {
+        const [x0, y0, x1, y1] = [year.get(edge.from), row.get(edge.from), year.get(edge.to), row.get(edge.to)];
+        if (key === 'opposite') {
+          shapes.push({type: 'line', x0, y0, x1, y1, layer: 'below', line: {color: colours[key], width: 2, dash: 'dash'}});
+        }
+        if (edge.cites) {
+          annotations.push({x: x1, y: y1, ax: x0, ay: y0, xref: 'x', yref: 'y', axref: 'x', ayref: 'y', text: '',
+            showarrow: true, arrowhead: 3, arrowsize: 1.1, arrowwidth: key === 'cites' ? 1.2 : 2, arrowcolor: colours[key],
+            standoff: 9, startstandoff: 9, opacity: 0.9});
+        }
+      }
+    }
+    traces.push({type: 'scatter', mode: 'markers', showlegend: false, x: nodes.map(node => Number(node.year) || 0),
+      y: nodes.map(node => row.get(node.number)), customdata: nodes.map(node => node.number),
+      marker: {size: nodes.map(node => 10 + 3 * node.findings.length), color: '#2f4f5a', line: {color: '#fff', width: 1.5}},
+      text: nodes.map(node => `<b>${label(node)}</b><br>${node.title.length > 80 ? node.title.slice(0, 78) + '…' : node.title}<br>`
+        + node.findings.map(f => `${f.place}：${kinds[f.kind] || ''}`).join('<br>') + '<br>' + t('点击看原句和图')),
+      hovertemplate: '%{text}<extra></extra>'});
+    const years = nodes.map(node => Number(node.year) || 0);
+    const size = layout(Math.max(280, 34 * nodes.length + 120));
+    size.xaxis = {...size.xaxis, range: [Math.min(...years) - 1, Math.max(...years) + 1], dtick: years.length &&
+      Math.max(...years) - Math.min(...years) > 12 ? 5 : 1, title: {text: t('发表年份')}, zeroline: false};
+    size.yaxis = {...size.yaxis, tickvals: nodes.map(node => row.get(node.number)), ticktext: nodes.map(label),
+      range: [-0.7, nodes.length - 0.3], automargin: true, zeroline: false, showgrid: true, gridcolor: '#eef3f4'};
+    size.annotations = annotations;
+    size.shapes = shapes;
+    size.legend = {orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom'};
+    size.margin = {...(size.margin || {}), t: 40};
+    caption.textContent = '';
+    const detail = element('div', '', 'zmap-lit-detail');
+    detail.hidden = true;
+    caption.before(detail);
+    const link = (text, url) => {
+      const a = element('a', text);
+      a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      return a;
+    };
+    const show = number => {
+      const node = nodes.find(n => n.number === number);
+      if (!node) return;
+      detail.replaceChildren();
+      detail.hidden = false;
+      const close = element('button', '×', 'zmap-lit-close');
+      close.type = 'button';
+      close.setAttribute('aria-label', t('关闭'));
+      close.addEventListener('click', () => { detail.hidden = true; });
+      const head = element('div');
+      head.append(element('b', `#${node.number} ${node.title}`), ' ', link(`${node.year} · ${node.ref}`, node.url));
+      const list = element('ul');
+      for (const f of node.findings) {
+        const item = element('li');
+        item.append(element('b', `${f.place} · ${kinds[f.kind] || ''}`), ' ', element('q', f.sentence),
+          element('span', ' ' + f.where, 'example'));
+        if (f.figure) {
+          const a = link('', f.figure.figure_url);
+          const image = element('img', '', 'zmap-lit-thumb');
+          image.src = f.figure.src; image.alt = f.figure.label; image.loading = 'lazy';
+          image.addEventListener('error', () => { a.remove(); });
+          a.title = t('打开原图');
+          a.append(image);
+          item.append(a, element('span', f.figure.label, 'example'));
+        }
+        list.append(item);
+      }
+      for (const edge of chart.edges.filter(e => e.from === number || e.to === number)) {
+        const other = edge.from === number ? edge.to : edge.from;
+        const said = names[edge.relation] + (edge.places.length ? ` (${edge.places.join(', ')})` : '');
+        const text = !edge.cites ? t('和 #{0} 没有互相引用：{1}', other, said)
+          : edge.to === number ? t('引用了 #{0}：{1}', other, said) : t('被 #{0} 引用：{1}', other, said);
+        list.append(element('li', text, 'example'));
+      }
+      if (!node.cites_known) list.append(element('li', t('查不到这篇的参考文献，它引用了谁不知道。'), 'example'));
+      detail.append(close, head, list);
+      detail.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    };
+    return Plotly.react(host, traces, size, config).then(() => {
+      host.on('plotly_click', event => {
+        const point = event.points?.[0];
+        if (point && typeof point.customdata === 'number') show(point.customdata);
       });
     });
   }
@@ -1509,6 +1624,7 @@ const ZmapPlots = (() => {
       else if (chart.kind === 'volcano') await volcano(Plotly, host, caption, chart);
       else if (chart.kind === 'abundance') await abundance(Plotly, host, caption, chart);
       else if (chart.kind === 'literature_compare') await literatureCompare(Plotly, host, caption, chart);
+      else if (chart.kind === 'study_map') await studyMap(Plotly, host, caption, chart);
       else if (chart.kind === 'qc_filter') await qcFilter(Plotly, host, controls, caption, chart, {applyFilter});
       else if (chart.kind === 'hvg') await hvg(Plotly, host, caption, chart);
       else if (chart.kind === 'ma') await maPlot(Plotly, host, caption, chart);

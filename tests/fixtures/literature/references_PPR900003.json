@@ -1,0 +1,19 @@
+{
+ "version": "6.9",
+ "hitCount": 2,
+ "request": {},
+ "referenceList": {
+  "reference": [
+   {
+    "id": "90000001",
+    "source": "MED",
+    "title": "cited (test fixture)"
+   },
+   {
+    "id": "90000002",
+    "source": "MED",
+    "title": "cited (test fixture)"
+   }
+  ]
+ }
+}

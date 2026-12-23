@@ -127,6 +127,10 @@ def install_stubs(stack, recorder):
             if "PMC9000001" not in url:
                 raise zmap_literature.LiteratureError("404", 404)
             return (fixtures / "fulltext_PMC9000001.xml").read_bytes()
+        if "/references" in url:                 # reference lists of the study map
+            ident = url.split("/references")[0].rsplit("/", 1)[-1]
+            path = fixtures / f"references_{ident}.json"
+            return path.read_bytes() if path.is_file() else b'{"hitCount": 0, "referenceList": {"reference": []}}'
         name = "esearch_cdx4.json" if "esearch" in url else "efetch_cdx4.xml" if "efetch" in url else "europepmc_cdx4.json"
         return (fixtures / name).read_bytes()
 

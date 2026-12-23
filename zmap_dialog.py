@@ -2506,6 +2506,15 @@ class Handler(BaseHTTPRequestHandler):
                 answer = {"message": str(exc)}
             self.send_json(200, {**answer, "local_metadata": True, "routing": {**routing, "op": "zfin", "gene": genes[0]}})
             return True
+        if last is not None and lit.wants_study_map(text) and (on_literature or lit.wants_literature(text)
+                                                               or lit.asks_among(text) or re.search(r"研究|论文|文献|studies|papers", text, re.I)):
+            # 「画一下这些研究的逻辑图」: who cites whom, and what they say at the same place
+            message, chart = lit.study_map(last["found"], last["request"], text, dialog.genes, last.get("texts"))
+            reply = {"message": message, "local_metadata": True, "routing": {**routing, "op": "map"}}
+            if chart:
+                reply["chart"] = chart
+            self.send_json(200, reply)
+            return True
         number = lit.paper_number(text) if last is not None else None
         if last is not None and lit.wants_figures(text) and (on_literature or number is not None or lit.wants_literature(text)):
             texts = last.setdefault("texts", {})          # 「第 3 篇的图」「cdx4 在尾芽的图」「看图」

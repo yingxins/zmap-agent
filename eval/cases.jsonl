@@ -407,3 +407,5 @@
 {"id":"zfin-answer","tags":["literature","zfin"],"text":"ZFIN 里 cdx4 在哪里表达","expect":{"route":"literature.zfin","contains":["presomitic mesoderm","4 篇论文","ZDB-GENE-980526-330"]}}
 {"id":"zfin-in-search","tags":["literature","zfin","multiturn"],"turns":[{"text":"cdx4 的论文","expect":{"route":"literature.question"}},{"text":"确认","expect":{"route":"literature.result","contains":["ZFIN：cdx4 有 6 条野生型表达注释"]}}]}
 {"id":"zfin-need-gene","tags":["literature","zfin"],"text":"ZFIN 怎么说","expect":{"route":"literature.zfin_need_gene"}}
+{"id":"lit-map","tags":["literature","multiturn"],"turns":[{"text":"cdx4的相关文献总结","expect":{"route":"literature.question"}},{"text":"确认","expect":{"route":"literature.result"}},{"text":"画一下这些研究的逻辑图","expect":{"route":"literature.map","contains":["研究关系图","按年份排"],"not_contains":["检索式"]}}],"note":"P5b：谁引用谁，同一部位说了什么"}
+{"id":"lit-map-place","tags":["literature","multiturn"],"turns":[{"text":"cdx4 在尾芽里的表达，文献怎么说","expect":{"route":"literature.question"}},{"text":"确认","expect":{"route":"literature.result"}},{"text":"尾芽相关的研究脉络是什么","expect":{"route":"literature.map","contains":["tailbud 的研究关系图"]}}]}

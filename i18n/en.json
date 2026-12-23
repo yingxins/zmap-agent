@@ -1494,7 +1494,6 @@
  "你自己的注释和 ZMAP 预测的交叉表、热图和一致性": "your own annotation against the ZMAP predictions: table, heatmap and agreement",
  "同一个基因在你的数据和 ZMAP 里并排对比": "one gene in your data and in ZMAP side by side",
  "在这份文件的 UMAP 上并排看基因": "genes side by side on this file's UMAP",
- "搜论文，给出摘要原句、带出处的概括，并和 ZMAP 对照": "search papers: abstract sentences, a cited summary, and a comparison with ZMAP",
  "看基因数和 counts 的分布，拖动阈值去掉低质量的细胞和基因": "look at genes and counts per cell and cells per gene, then drag thresholds to remove low-quality cells and genes",
  "请先在「已上传的数据」里选中一份 h5ad 文件，再说「去掉低质量的细胞和基因」。": "First select an h5ad file under \"Uploaded data\", then say \"remove low-quality cells and genes\".",
  "没能读取这份文件的计数矩阵（{0}）。": "Could not read the count matrix of this file ({0}).",
@@ -1578,5 +1577,17 @@
  "用了 {0}：{1}": "used {0}: {1}",
  "引言最后一段": "last paragraph of the Introduction",
  "摘要里": "the abstract",
- "方法部分": "Methods"
+ "方法部分": "Methods",
+ "上一次检索的论文里，说到 {0} 在 {1} 的只有 {2} 篇，画不出研究之间的关系。可以换个更宽的检索再试。": "Only {2} of the papers from the last search say where {0} is in {1}, too few to show how the studies connect. Try a broader search.",
+ "上一次检索的论文里，说到 {0} 在哪里的只有 {1} 篇，画不出研究之间的关系。可以换个更宽的检索再试。": "Only {1} of the papers from the last search say where {0} is, too few to show how the studies connect. Try a broader search.",
+ "## {0} 在 {1} 的研究关系图": "## How the studies of {0} in {1} connect",
+ "## {0} 的研究关系图": "## How the studies of {0} connect",
+ "上一次检索里说到 {0} 在哪里的 {1} 篇论文，按年份排；箭头 = 后一篇引用了前一篇。": "The {1} papers from the last search that say where {0} is, by year; an arrow = the later paper cites the earlier one.",
+ "箭头的颜色看两篇在同一个部位说了什么：相同的发现 {0} 处，在前一篇发现表达的地方研究作用（递进）{1} 处，说法相反 {2} 处（虚线，没有互相引用也画），只是引用 {3} 处。": "The arrow's colour says what the two papers say at a place they share: the same finding {0}, its role studied where the earlier paper found it expressed (a follow-up) {1}, opposite findings {2} (dashed, drawn even without a citation), a citation only {3}.",
+ "有 {0} 篇查不到参考文献（多半是预印本或没有收录），它们的引用箭头可能缺。": "The references of {0} papers could not be found (mostly preprints or papers not indexed), so some of their arrows may be missing.",
+ "（查参考文献时出错：{0}）": "(An error while looking up references: {0})",
+ "关系是按规则从原句判断的，不是模型写的；点一个点可以看那篇的原句和图。只发送了论文编号去查参考文献。": "The links are judged by rules from the papers' own sentences, not written by a model; click a paper to see its sentences and figures. Only the papers' ids were sent, to look up their references.",
+ "{0} · 研究关系": "{0} · how the studies connect",
+ "上一次检索里说到 {0} 在 {1} 的 {2} 篇论文，按年份排；箭头 = 后一篇引用了前一篇。": "The {2} papers from the last search that say where {0} is in {1}, by year; an arrow = the later paper cites the earlier one.",
+ "搜论文，给出摘要原句、带出处的概括，和 ZMAP 对照，还能画研究之间的引用关系图": "search papers: abstract sentences, a cited summary, a comparison with ZMAP, and a map of how the studies cite each other"
 }

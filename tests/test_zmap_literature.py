@@ -33,6 +33,9 @@ class LiteratureTests(unittest.TestCase):
                 if "PMC9000001" in url:
                     return (FIXTURES / "fulltext_PMC9000001.xml").read_bytes()
                 raise lit.LiteratureError("not found", 404)
+            if "/references" in url:
+                path = FIXTURES / f"references_{url.split('/references')[0].rsplit('/', 1)[-1]}.json"
+                return path.read_bytes() if path.is_file() else b'{"hitCount": 0, "referenceList": {"reference": []}}'
             return europepmc(url)
         lit.FETCH = fetch
         self._figures, self._image = lit.FIGURE_CACHE, lit.FETCH_IMAGE
@@ -80,6 +83,44 @@ class LiteratureTests(unittest.TestCase):
         self.assertIn("1 篇只是提到", lit.checked_line(found))
         plain = lit.parse("cdx4 在尾芽里的表达，文献怎么说", self.genes)
         self.assertIs(lit.verify_methods({"papers": papers, "hits": 5}, plain)["papers"], papers)
+
+    def test_study_map(self):
+        """「这些研究的逻辑图」: by year, an arrow when a later paper cites an earlier one, coloured by what the two say
+        at a place they share; opposite findings are shown even without a citation."""
+        request = lit.parse("cdx4 在尾芽里的表达，文献怎么说", self.genes)
+        found = lit.search(request)
+        texts = lit.read_fulltexts(found["papers"])
+        self.assertTrue(lit.wants_study_map("画一下这些研究的逻辑图"))
+        self.assertTrue(lit.wants_study_map("how do these studies connect?"))
+        self.assertFalse(lit.wants_study_map("cdx4 在尾芽里的表达"))
+        message, chart = lit.study_map(found, request, "画一下这些研究的逻辑图", self.genes, texts)
+        self.assertEqual(chart["kind"], "study_map")
+        self.assertEqual([n["number"] for n in chart["nodes"]], [1, 2, 3])            # 2008, 2015, 2023
+        edges = {(e["from"], e["to"]): e for e in chart["edges"]}
+        self.assertEqual(set(edges), {(1, 2), (1, 3), (2, 3)})
+        self.assertEqual((edges[(1, 2)]["relation"], edges[(1, 2)]["places"]), ("same", ["tailbud"]))
+        self.assertTrue(all(e["cites"] for e in edges.values()))
+        self.assertIn("只发送了论文编号", message)
+        self.assertTrue(any("/90000002/references" in url for url in self.calls))
+        tail = next(n for n in chart["nodes"] if n["number"] == 1)["findings"]
+        self.assertTrue(any(f.get("figure", {}).get("label") == "Fig. 1" for f in tail))  # a legend brings its figure
+        # opposite findings at the same place: drawn without a citation; a role after an expression: a follow-up
+        papers = [{"title": "A", "abstract": "In zebrafish, cdx4 is expressed in the notochord at 10 hpf.", "year": "2001",
+                   "source": "MED", "id": "1", "pmid": "1", "url": "u1", "authors": "Lee A, Kim B"},
+                  {"title": "B", "abstract": "In zebrafish embryos, cdx4 expression was not detected in the notochord.",
+                   "year": "2005", "source": "MED", "id": "2", "pmid": "2", "url": "u2", "authors": "Park C"},
+                  {"title": "C", "abstract": "Zebrafish Cdx4 regulates notochord cell differentiation.", "year": "2010",
+                   "source": "MED", "id": "3", "pmid": "3", "url": "u3", "authors": "Chen D"}]
+        lit.FETCH = lambda url: (b'{"referenceList": {"reference": [{"id": "1", "source": "MED"}]}}' if "/3/" in url
+                                 else b'{"referenceList": {"reference": []}}')
+        _, chart = lit.study_map({"papers": papers}, dict(request, types=[]), "研究脉络", self.genes)
+        edges = {(e["from"], e["to"]): e for e in chart["edges"]}
+        self.assertEqual((edges[(1, 2)]["relation"], edges[(1, 2)]["cites"]), ("opposite", False))
+        self.assertEqual((edges[(1, 3)]["relation"], edges[(1, 3)]["cites"]), ("follows_up", True))
+        self.assertNotIn((2, 3), edges)                  # neither a citation nor a contradiction
+        self.assertEqual(chart["nodes"][0]["author"], "Lee A")
+        message, chart = lit.study_map({"papers": papers[:1]}, request, "研究脉络", self.genes)
+        self.assertIsNone(chart)
 
     def test_fulltext_and_figures(self):
         request = lit.parse("cdx4 在尾芽里的表达，文献怎么说", self.genes)
@@ -268,6 +309,14 @@ class LiteratureTests(unittest.TestCase):
         self.assertEqual((somites["role"], somites["positive"]), (1, 0))
         self.assertAlmostEqual(notochord["outside"], (sum(r["n_cells"] * r["fraction_expressing"] for r in distribution)
                                                      - 500 * 0.12) / (len(distribution) * 500 - 500), places=3)
+        self.assertEqual(notochord["outside_mean"], round((sum(r["n_cells"] * r["mean_display_log_tpm"] for r in distribution)
+                                                           - 500 * 2.4) / (len(distribution) * 500 - 500), 2))
+        # with the full text: a paper's sentence about the tailbud from Fig. 1's legend brings Fig. 1 (P5a)
+        texts = lit.read_fulltexts(found["papers"])
+        _, facts = lit.compare("cdx4", found["papers"], request, distribution, texts)
+        tailbud = next(r for r in facts["chart"]["rows"] if r["cell_type"] == "tailbud")
+        figure = next(ref["figure"] for ref in tailbud["paper_refs"] if ref.get("figure"))
+        self.assertEqual((figure["label"], figure["src"]), ("Fig. 1", "/literature/figure?pmcid=PMC9000001&href=test.0001.g001"))
         spinal = next(r for r in chart["rows"] if r["cell_type"] == "spinal_cord_progenitor")
         if spinal["studies_total"]:                                   # with the ZMAP marker table
             self.assertEqual((spinal["studies"], spinal["studies_total"]), (7, 7))

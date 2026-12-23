@@ -292,7 +292,7 @@ SHORT = {    # one line per entry in the menu (the cards' own summaries are long
     "celltype_crosstab": "你自己的注释和 ZMAP 预测的交叉表、热图和一致性",
     "compare_reference": "同一个基因在你的数据和 ZMAP 里并排对比",
     "gene_panels": "在这份文件的 UMAP 上并排看基因",
-    "literature": "搜论文，给出摘要原句、带出处的概括，并和 ZMAP 对照",
+    "literature": "搜论文，给出摘要原句、带出处的概括，和 ZMAP 对照，还能画研究之间的引用关系图",
 }
 
 

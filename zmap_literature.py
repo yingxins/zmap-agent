@@ -1262,7 +1262,9 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):  # noqa
         if cell is None:
             continue
         papers_here = cited.setdefault(cell, {})
-        entry = papers_here.setdefault(item["paper"], {"kind": item["kind"], "where": item["where"], "sentence": item["sentence"]})
+        entry = papers_here.setdefault(item["paper"], {"kind": item["kind"], "where": item["where"], "sentence": item["sentence"],
+                                                       "legends": []})
+        entry["legends"].append(item["where"])           # a figure legend about this place brings its figure
         if STRENGTH[item["kind"]] > STRENGTH[entry["kind"]]:
             entry.update(kind=item["kind"], where=item["where"], sentence=item["sentence"])
     for cell, papers_here in cited.items():
@@ -1279,8 +1281,15 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):  # noqa
         out = []
         for index, entry in sorted((cited.get(cell) or {}).items(), key=lambda item: -STRENGTH[item[1]["kind"]]):
             paper = papers[index]
-            out.append({"ref": ref_of(paper), "url": paper["url"], "title": paper["title"], "year": paper.get("year", ""),
-                        "number": index + 1, "kind": entry["kind"], "where": entry["where"], "sentence": entry["sentence"][:400]})
+            item = {"ref": ref_of(paper), "url": paper["url"], "title": paper["title"], "year": paper.get("year", ""),
+                    "number": index + 1, "kind": entry["kind"], "where": entry["where"], "sentence": entry["sentence"][:400]}
+            # a sentence from a figure legend brings its figure (open-access full texts only)
+            figure = next((f for f in ((texts or {}).get(index) or {}).get("figures") or ()
+                           if f.get("href") and f.get("label") and f["label"] in entry["legends"]), None)
+            if figure:
+                card = figure_cards({"papers": papers}, texts, [(index, figure)])[0]
+                item["figure"] = {key: card[key] for key in ("src", "label", "figure_url", "license")}
+            out.append(item)
         return out[:10]
 
     def zfin_refs(cell):
@@ -1327,6 +1336,147 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):  # noqa
                                    "中：文献里提到这里的论文数，来自摘要和读到的全文。", gene)
                       + (T("右：ZFIN 注释里这个部位有表达的来源论文数。") if zfin else "") + T("颜色是分组；点击任一个点，可以看是哪几篇论文或哪些注释。")}
     return lines, facts
+
+
+# ───────────────────────────── 6. how the studies connect ─────────────────────────────
+
+REFERENCES = "https://www.ebi.ac.uk/europepmc/webservices/rest/{0}/{1}/references?format=json&pageSize=1000&page=1"
+MAP_PAPERS = 15              # papers in a study map: more is unreadable
+STUDY_MAP = re.compile(r"研究(?:的)?(?:逻辑|脉络|关系|思路)|逻辑图|脉络图|关系图|引用关系|谁引用|互相引用|workflow|"
+                       r"study\s*map|citation\s*(?:map|graph|network)|how\s+(?:do\s+)?(?:the|these)\s+(?:studies|papers)\s+(?:connect|relate)",
+                       re.I)
+RELATIONS = ("opposite", "follows_up", "same", "cites")
+
+
+def wants_study_map(text):
+    return bool(STUDY_MAP.search(text))
+
+
+def _key(paper):
+    return f"{paper.get('source') or 'MED'}:{paper.get('id') or paper.get('pmid')}"
+
+
+def references(paper):
+    """The ids ("MED:123") a paper cites, from Europe PMC (cached); None when they cannot be had."""
+    source, ident = paper.get("source") or ("MED" if paper.get("pmid") else ""), paper.get("id") or paper.get("pmid")
+    if not source or not ident or not re.fullmatch(r"[A-Za-z0-9]+", str(ident)):
+        return None
+
+    def fetch():
+        data = json.loads(_get(REFERENCES.format(source, ident)))
+        refs = (data.get("referenceList") or {}).get("reference") or []
+        return {"ids": sorted({f"{r.get('source')}:{r.get('id')}" for r in refs if r.get("id") and r.get("source")})}
+
+    try:
+        value, _ = _cached(json.dumps(["references", source, str(ident)]), fetch)
+    except (LiteratureError, ValueError) as exc:
+        FAILURES.append(f"{ref_of(paper)}: {exc}")
+        return None
+    return set(value["ids"])
+
+
+def study_map(found, request, text, genes, texts=None, limit=MAP_PAPERS):
+    """(message, chart or None): the papers of the last search that say where the gene is (expression_mentions; with
+    a place in the message, only that place and its tissue / cell types), placed by year, with an arrow when a later
+    paper cites an earlier one. The arrow says what the two papers say about a place they share: the same thing;
+    a role studied where the earlier one found it expressed (a follow-up); or the opposite (also without a citation).
+    Only the papers' ids are sent (their reference lists, from Europe PMC)."""
+    papers = found.get("papers") or []
+    asked_genes = _genes(text, genes) or request["genes"]
+    types = _types(text)
+    places = set().union(*(same_place(tuple(owner)) for owner in types)) if types else None
+    by_paper, legends = {}, {}
+    for item in expression_mentions(papers, dict(request, genes=asked_genes), texts):
+        place = item["owner"][1]
+        if places is not None and place not in places:
+            continue
+        legends.setdefault((item["paper"], place), []).append(item["where"])     # a figure legend brings its figure
+        held = by_paper.setdefault(item["paper"], {})
+        if place not in held or STRENGTH[item["kind"]] > STRENGTH[held[place]["kind"]]:
+            held[place] = item
+    where = ", ".join(name for _, name in types)
+    gene = ", ".join(asked_genes)
+    if len(by_paper) < 2:
+        return ((T("上一次检索的论文里，说到 {0} 在 {1} 的只有 {2} 篇，画不出研究之间的关系。可以换个更宽的检索再试。",
+                   gene, where, len(by_paper)) if where else
+                 T("上一次检索的论文里，说到 {0} 在哪里的只有 {1} 篇，画不出研究之间的关系。可以换个更宽的检索再试。",
+                   gene, len(by_paper))), None)
+    chosen = sorted(by_paper, key=lambda i: (-len(by_paper[i]), papers[i].get("year") or "9999"))[:limit]
+    chosen.sort(key=lambda i: (str(papers[i].get("year") or ""), i))
+    FAILURES.clear()
+    cites = {i: references(papers[i]) for i in chosen}
+    keys = {i: {_key(papers[i]), f"MED:{papers[i].get('pmid')}"} for i in chosen}
+
+    def relation(a, b):
+        """What b (the later paper) says next to a, at the places both name: (relation, [places])."""
+        shared = sorted(set(by_paper[a]) & set(by_paper[b]))
+        kinds = [(by_paper[a][p]["kind"], by_paper[b][p]["kind"]) for p in shared]
+        opposite = [p for p, (x, y) in zip(shared, kinds) if {x, y} == {"pos", "neg"}]
+        if opposite:
+            return "opposite", opposite
+        follow = [p for p, (x, y) in zip(shared, kinds) if x in ("pos", "neg") and y == "role"]
+        if follow:
+            return "follows_up", follow
+        same = [p for p, (x, y) in zip(shared, kinds) if x == y]
+        if same:
+            return "same", same
+        return "cites", shared
+
+    edges = []
+    for n, a in enumerate(chosen):
+        for b in chosen[n + 1:]:
+            cited = None
+            if cites.get(b) and keys[a] & cites[b]:
+                cited = (a, b)
+            elif cites.get(a) and keys[b] & cites[a]:
+                cited = (b, a)                   # same year, listed the other way
+            if cited:
+                kind, shared = relation(*cited)
+                edges.append({"from": cited[0] + 1, "to": cited[1] + 1, "relation": kind, "places": shared, "cites": True})
+            else:
+                kind, shared = relation(a, b)
+                if kind == "opposite":           # a contradiction is shown even without a citation
+                    edges.append({"from": a + 1, "to": b + 1, "relation": kind, "places": shared, "cites": False})
+    nodes = []
+    for i in chosen:
+        paper = papers[i]
+        first = (paper.get("authors") or "").split(",")[0].strip()
+        found_here = sorted(by_paper[i].values(), key=lambda item: -STRENGTH[item["kind"]])
+        refs, by_sentence = [], {}
+        for item in found_here:
+            same = by_sentence.get((item["sentence"], item["kind"]))
+            if same is not None:                 # one sentence naming two places: listed once, with both
+                same["place"] += ", " + item["owner"][1]
+                continue
+            if len(refs) >= 6:
+                continue
+            entry = {"place": item["owner"][1], "kind": item["kind"], "where": item["where"], "sentence": item["sentence"][:400]}
+            by_sentence[(item["sentence"], item["kind"])] = entry
+            named = legends.get((i, item["owner"][1]), [])
+            figure = next((f for f in ((texts or {}).get(i) or {}).get("figures") or ()
+                           if f.get("href") and f.get("label") and f["label"] in named), None)
+            if figure:
+                card = figure_cards(found, texts, [(i, figure)])[0]
+                entry["figure"] = {key: card[key] for key in ("src", "label", "figure_url", "license")}
+            refs.append(entry)
+        nodes.append({"number": i + 1, "year": paper.get("year") or "", "author": first, "title": paper["title"],
+                      "ref": ref_of(paper), "url": paper["url"], "cites_known": cites.get(i) is not None, "findings": refs})
+    unknown = sum(1 for i in chosen if cites.get(i) is None)
+    counts = {kind: sum(1 for e in edges if e["relation"] == kind) for kind in RELATIONS}
+    lines = [T("## {0} 在 {1} 的研究关系图", gene, where) if where else T("## {0} 的研究关系图", gene),
+             T("上一次检索里说到 {0} 在 {1} 的 {2} 篇论文，按年份排；箭头 = 后一篇引用了前一篇。", gene, where, len(chosen)) if where else
+             T("上一次检索里说到 {0} 在哪里的 {1} 篇论文，按年份排；箭头 = 后一篇引用了前一篇。", gene, len(chosen))]
+    lines.append(T("箭头的颜色看两篇在同一个部位说了什么：相同的发现 {0} 处，在前一篇发现表达的地方研究作用（递进）{1} 处，"
+                   "说法相反 {2} 处（虚线，没有互相引用也画），只是引用 {3} 处。",
+                   counts["same"], counts["follows_up"], counts["opposite"], counts["cites"]))
+    if unknown:
+        lines.append(T("有 {0} 篇查不到参考文献（多半是预印本或没有收录），它们的引用箭头可能缺。", unknown))
+    if FAILURES:
+        lines.append(T("（查参考文献时出错：{0}）", FAILURES[0]))
+    lines.append(T("关系是按规则从原句判断的，不是模型写的；点一个点可以看那篇的原句和图。只发送了论文编号去查参考文献。"))
+    chart = {"kind": "study_map", "title": T("{0} · 研究关系", gene), "gene": gene, "nodes": nodes, "edges": edges,
+             "source": "Europe PMC", "scope": T("{0} 篇论文", len(nodes))}
+    return "\n".join(lines), chart
 
 
 # ───────────────────────────── the texts ─────────────────────────────
