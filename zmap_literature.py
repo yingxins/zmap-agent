@@ -63,9 +63,11 @@ class LiteratureError(Exception):
 WANTS = re.compile(
     r"文献|论文|(?:之前|以前|已有|已经有|别人|其他人|前人)的?(?:研究|工作|报道|文章)|已发表|发表过|有没有(?:人)?(?:报道|研究)过|报道过|"
     r"pubmed|europe\s*pmc|"
-    r"研究进展|研究现状|相关(?:的)?研究|"
+    r"研究进展|研究现状|相关(?:的)?研究|前人|"
     r"(?<![a-z])(?:papers?|literature|publications?|published|previous(?:ly)?\s+(?:stud(?:y|ies)|work|reports?|reported)|"
     r"(?:previous|prior|past|earlier|existing|recent|published)\s+(?:research(?:es)?|stud(?:y|ies)|work|findings|reports?)|"
+    r"(?:has|have|did)\s+(?:anyone|anybody|someone|people|others|any\s+(?:study|paper|lab))\s+(?:ever\s+)?(?:reported|shown|found|described|studied|published|looked\s+at)|"
+    r"what\s+is\s+(?:already\s+)?known\s+(?:about|on)|what\s+do\s+(?:we|people|others)\s+know\s+about|"
     r"research(?:es)?\s+(?:on|about|into|of)|related\s+(?:references?|research|stud(?:y|ies)|work)|"
     r"prior\s+(?:stud(?:y|ies)|work)|been\s+reported|reported\s+(?:in|before)|citations?|articles?\s+(?:on|about))(?![a-z])",
     re.I)
@@ -1419,6 +1421,7 @@ REFERENCES = "https://www.ebi.ac.uk/europepmc/webservices/rest/{0}/{1}/reference
 MAP_PAPERS = 15              # papers in a study map: more is unreadable
 STUDY_MAP = re.compile(r"研究(?:的)?(?:逻辑|脉络|关系|思路)|逻辑图|脉络图|关系图|引用关系|谁引用|互相引用|workflow|"
                        r"互相支持|相互支持|相互矛盾|互相矛盾|是否一致|结论(?:之间)?(?:的)?关系|"
+                       r"(?:研究|论文|文章|文献)(?:之间|间)(?:是)?(?:什么|啥|有什么|有啥)?(?:样的)?关系|"
                        r"study\s*map|citation\s*(?:map|graph|network)|how\s+(?:do\s+)?(?:the|these|they)\s+(?:studies|papers)?\s*(?:connect|relate)|"
                        r"relation(?:ship)?s?\s+(?:between|among|about|of|in)|(?:support|contradict|agree\s+with|disagree\s+with)\s+each\s+other|"
                        r"consistent\s+with\s+each\s+other|(?:do|does)\s+(?:they|these|those)\s+(?:agree|disagree|conflict)",

@@ -28,7 +28,7 @@ from zmap_i18n import T
 WANTS = re.compile(
     r"低质量|质量差|质控|(?<![a-z])qc(?![a-z])|quality\s+control|low[\s-]*quality|filter[_\s]cells|filter[_\s]genes|"
     r"min[_\s]?genes|min[_\s]?cells|min[_\s]?counts?|"
-    r"(?:去掉|去除|过滤|筛掉|删掉|filter|remove|drop)[^。.?？\n]{0,24}(?:低|少|很少|low|few)[^。.?？\n]{0,10}"
+    r"(?:去掉|去除|过滤|筛掉|删掉|filter|remove|drop)[^。.?？\n]{0,24}(?:低|少|很少|low|few|fewer|less|under|below)[^。.?？\n]{0,16}"
     r"(?:细胞|基因|cells?|genes?)", re.I)
 DEFAULTS = {"min_genes": 200, "min_counts": 0, "min_cells": 3, "min_gene_counts": 0}   # scanpy's tutorial values
 BLOCK = 4096
@@ -46,9 +46,13 @@ def thresholds_in(text):
     """min_genes=200, 「每个细胞至少 300 个基因」, min_cells 3 …: the thresholds the message names."""
     found = {}
     patterns = {
-        "min_genes": r"min[_\s]?genes\s*[=:：]?\s*(\d+)|(?:每个)?细胞(?:里)?至少\s*(\d+)\s*个基因|at\s+least\s+(\d+)\s+genes",
+        "min_genes": r"min[_\s]?genes\s*[=:：]?\s*(\d+)|(?:每个)?细胞(?:里)?至少\s*(\d+)\s*个基因|at\s+least\s+(\d+)\s+genes|"
+                     r"cells?\s+(?:with|having)\s+(?:fewer|less)\s+than\s+(\d+)\s+genes|"
+                     r"基因(?:数)?(?:少于|低于|不到|小于)\s*(\d+)\s*(?:个)?的?细胞",
         "min_counts": r"(?<!gene_)min[_\s]?counts\s*[=:：]?\s*(\d+)|(?:每个)?细胞(?:里)?至少\s*(\d+)\s*(?:个)?(?:counts?|reads|UMI)",
-        "min_cells": r"min[_\s]?cells\s*[=:：]?\s*(\d+)|(?:每个)?基因(?:在)?至少\s*(\d+)\s*个细胞|in\s+at\s+least\s+(\d+)\s+cells",
+        "min_cells": r"min[_\s]?cells\s*[=:：]?\s*(\d+)|(?:每个)?基因(?:在)?至少\s*(\d+)\s*个细胞|in\s+at\s+least\s+(\d+)\s+cells|"
+                     r"genes?\s+(?:detected|expressed|found|present)\s+in\s+(?:fewer|less)\s+than\s+(\d+)\s+cells|"
+                     r"(?:在)?(?:少于|低于|不到|小于)\s*(\d+)\s*个细胞(?:里|中)?(?:检出|表达)?的基因",
         "min_gene_counts": r"gene[_\s]min[_\s]?counts\s*[=:：]?\s*(\d+)|min[_\s]?gene[_\s]?counts\s*[=:：]?\s*(\d+)",
     }
     for key, pattern in patterns.items():

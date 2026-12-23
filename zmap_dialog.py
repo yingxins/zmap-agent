@@ -2534,7 +2534,9 @@ class Handler(BaseHTTPRequestHandler):
                 reply["figures"] = lit.figure_cards(last["found"], texts, shown)
             self.send_json(200, reply)
             return True
-        if last is not None and lit.wants_figures(text) and (on_literature or number is not None or lit.wants_literature(text)):
+        if last is not None and lit.wants_figures(text) and (on_literature or number is not None or lit.wants_literature(text)
+                                                             or (re.search(r"(?<![a-z])figures?(?![a-z])|插图|原图", text, re.I)
+                                                                 and not re.search(r"zmap|umap|参考图谱|my\s+data|我的数据", text, re.I))):
             texts = last.setdefault("texts", {})          # 「第 3 篇的图」「cdx4 在尾芽的图」「看图」
             shown, intro = lit.figures_for(last["found"], texts, last["request"], text, dialog.genes, number)
             reply = {"message": intro, "local_metadata": True, "routing": {**routing, "op": "figures", "figures": len(shown)}}
@@ -2553,7 +2555,8 @@ class Handler(BaseHTTPRequestHandler):
             if re.search(r"只看|只要|只搜|加上|加入|去掉|不要|预印本|\d{4}\s*年|最近|篇|(?<![a-z])(?:only|since|after|before|add|remove|"
                          r"without|preprints?|papers)(?![a-z])", text, re.I) and lit.update(request, text, dialog.genes):
                 return ask(request, T("在上一次检索的基础上改："))
-        if not lit.wants_literature(text):
+        map_first = last is None and lit.wants_study_map(text)   # 「画 cdx4 研究的逻辑图」 before any search: search first
+        if not (lit.wants_literature(text) or map_first):
             return False
         if CONFIG.get("literature", "on") == "off":
             self.send_json(200, {"message": T("文献检索已在 config.json 里关闭（literature: off）。"), "local_metadata": True,
@@ -2572,6 +2575,8 @@ class Handler(BaseHTTPRequestHandler):
                 return ask(request, T("按上一个问题来搜："))
             self.send_json(200, {"message": lit.need_terms(), "local_metadata": True, "routing": {**routing, "op": "need_terms"}})
             return True
+        if map_first:
+            return ask(request, T("研究关系图要先有一次文献检索；搜完后说「画研究关系图」。"))
         return ask(request)
 
     def run_literature(self, dialog, text, request):

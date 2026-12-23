@@ -1599,5 +1599,6 @@
  "### 第 {0} 篇的图 {1} — {2}": "### Figure {1} of paper {0} — {2}",
  "结果部分引用这张图的原句（作者自己对这张图的结论）：": "The Results sentences that cite this figure (the authors' own conclusions from it):",
  "结果部分没有找到引用这张图的句子；图注在图下面。": "No sentence in the Results cites this figure; its legend is under it.",
- "可以接着问「这篇的图」，或「图 1 讲了什么」（图和结果部分引用它的原句）。": "You can ask next for \"this paper's figures\", or \"what does figure 1 show\" (the figure and the Results sentences citing it)."
+ "可以接着问「这篇的图」，或「图 1 讲了什么」（图和结果部分引用它的原句）。": "You can ask next for \"this paper's figures\", or \"what does figure 1 show\" (the figure and the Results sentences citing it).",
+ "研究关系图要先有一次文献检索；搜完后说「画研究关系图」。": "A study map needs a literature search first; after the search, say \"draw the study map\"."
 }

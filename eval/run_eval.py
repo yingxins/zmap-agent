@@ -294,6 +294,10 @@ def check_turn(expect, reply, status, route, events, live):
     route_ok, model_skipped = matches_route(expect.get("route", "*"), route, events, live)
     if not route_ok:
         problems.append(f"路由 {route}，期望 {expect.get('route')}")
+    unwanted = expect.get("not_route") or []
+    for option in unwanted if isinstance(unwanted, list) else [unwanted]:
+        if fnmatch.fnmatchcase(route, option):      # 「不该去这里」: e.g. ZMAP's reference is not the literature
+            problems.append(f"路由 {route}，不该是 {option}")
     args = route_args(events)
     for key, wanted in (expect.get("args") or {}).items():
         got = args.get(key)
