@@ -1566,10 +1566,10 @@
  "common marker": "common marker",
  "在上一次检索的 {0} 篇论文里，提到 {1} 和 {2} 的有 {3} 篇（和对照图里的「文献」是同一套判断）：": "Of the {0} papers of the last search, {3} name {1} together with {2} (read the same way as \"Literature\" in the comparison chart):",
  "颜色是分组；点击任一个点，可以看是哪几篇论文或哪些注释。": "Colour is the group; click any dot to see which papers or annotations it stands for.",
- "左：ZMAP 里表达 {0} 的细胞比例，灰点是其他所有细胞里的比例，彩色点是这个细胞类型里的比例，虚线是 30%。中：文献里提到这里的论文数，实心 = 说有表达，菱形 = 研究了它在这里的作用，空心 = 说没有表达；来自摘要和读到的全文。": "Left: the share of ZMAP cells expressing {0} — grey dot: all other cells, coloured dot: this cell type; dashed line at 30%. Middle: papers naming this place — filled: say it is expressed, diamond: study its role here, open: say it is not expressed; from the abstracts and the full texts read. ",
  "· {0} — {1:.0%} 的细胞表达，文献里也提到这里": "· {0} — {1:.0%} of cells express it; the references name it too",
  "· {0} — ZMAP 里只有 {1:.0%} 的细胞表达，文献里提到这里": "· {0} — only {1:.0%} of cells express it in ZMAP; the references name it",
  "右：ZFIN 注释里这个部位有表达的来源论文数。": "Right: ZFIN source papers annotating expression here. ",
  "{0} · 说有表达": "{0} · says expressed",
- "{0} · 研究了它在这里的作用": "{0} · studies its role here"
+ "{0} · 研究了它在这里的作用": "{0} · studies its role here",
+ "左：ZMAP 里表达 {0} 的细胞比例，灰点是其他所有细胞，彩色点是这个细胞类型，点的大小是平均表达量，虚线是 30%。中：文献里提到这里的论文数，来自摘要和读到的全文。": "Left: the share of ZMAP cells expressing {0}; grey dots are all other cells, coloured dots this cell type, dot size is the mean expression, the dashed line is 30%. Middle: papers that name the place, from abstracts and the full texts read."
 }

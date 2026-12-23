@@ -378,11 +378,16 @@ def query(request, source="europepmc"):
                 if term not in terms:
                     terms.append(term)
         parts.append(terms[0] if len(terms) == 1 else "(" + " OR ".join(terms) + ")")
-    for label in request["conditions"]:
-        term = next(term for _, name, term, _ in CONDITIONS if name == label)
-        parts.append(term)
-    parts += [f'"{p}"' for p in request["phrases"]]
-    parts += [_quote(w) for w in request.get("words") or []]
+    # topic words (methods, conditions, phrases) must be in the title or abstract: Europe PMC otherwise matches the
+    # whole open-access text, and a cdx4 paper that says "single cell" once in its Methods is not a single-cell paper
+    topics = [next(term for _, name, term, _ in CONDITIONS if name == label) for label in request["conditions"]]
+    topics += [f'"{p}"' for p in request["phrases"]]
+    topics += [_quote(w) for w in request.get("words") or []]
+    for term in topics:
+        if pubmed:
+            parts.append(term if term.startswith("(") else f"{term}[tiab]")
+        else:
+            parts.append(f"(TITLE:{term} OR ABSTRACT:{term})")
     if request.get("zebrafish", True):
         parts.append('(zebrafish[tiab] OR "danio rerio"[tiab])' if pubmed else ORGANISM)
     text = " AND ".join(parts)
@@ -1191,8 +1196,15 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):  # noqa
         rest = total_cells - row_of[cell]["n_cells"]
         return (total_expressing - row_of[cell]["n_cells"] * share(cell)) / rest if rest > 0 else 0.0
 
+    total_mean = sum(row["n_cells"] * row.get("mean_display_log_tpm", 0.0) for row in distribution)
+
+    def outside_mean(cell):
+        """The mean expression over all other ZMAP cells (each cell type weighted by its cells): the grey dot's size."""
+        rest = total_cells - row_of[cell]["n_cells"]
+        return (total_mean - row_of[cell]["n_cells"] * row_of[cell]["mean_display_log_tpm"]) / rest if rest > 0 else 0.0
+
     rows = [{"cell_type": cell, "category": category, "share": round(share(cell), 4), "outside": round(outside(cell), 4),
-             "mean": round(row_of[cell]["mean_display_log_tpm"], 2),
+             "mean": round(row_of[cell]["mean_display_log_tpm"], 2), "outside_mean": round(outside_mean(cell), 2),
              "studies": len(support.get(cell, [])), "studies_total": totals.get(cell),
              "study_names": support.get(cell, []),
              "positive": counts.get(cell, {}).get("pos", 0), "negative": counts.get(cell, {}).get("neg", 0),
@@ -1203,8 +1215,8 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):  # noqa
                       "source": T("ZMAP 参考图谱（官网 2D Portal）") + " · Europe PMC / PubMed",
                       "scope": T("{0} 篇论文", len(papers)),
                       "rows": rows, "categories": titles, "studies_all": totals.get(None), "zfin": bool(zfin), "threshold": MODERATE, "papers": len(papers),
-                      "reading": T("左：ZMAP 里表达 {0} 的细胞比例，灰点是其他所有细胞里的比例，彩色点是这个细胞类型里的比例，虚线是 30%。"
-                                   "中：文献里提到这里的论文数，实心 = 说有表达，菱形 = 研究了它在这里的作用，空心 = 说没有表达；来自摘要和读到的全文。", gene)
+                      "reading": T("左：ZMAP 里表达 {0} 的细胞比例，灰点是其他所有细胞，彩色点是这个细胞类型，点的大小是平均表达量，虚线是 30%。"
+                                   "中：文献里提到这里的论文数，来自摘要和读到的全文。", gene)
                       + (T("右：ZFIN 注释里这个部位有表达的来源论文数。") if zfin else "") + T("颜色是分组；点击任一个点，可以看是哪几篇论文或哪些注释。")}
     return lines, facts
 

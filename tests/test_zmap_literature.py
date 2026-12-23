@@ -93,8 +93,13 @@ class LiteratureTests(unittest.TestCase):
         self.assertEqual(request["types"], [["CellType", "presomitic_meso"]])
         self.assertEqual(request["conditions"], ["RA"])
         self.assertEqual((request["since"], request["preprints"]), (2015, False))
-        self.assertEqual(lit.query(request), 'hoxb7a AND ("presomitic mesoderm" OR PSM) AND "retinoic acid" AND '
+        self.assertEqual(lit.query(request), 'hoxb7a AND ("presomitic mesoderm" OR PSM) AND '
+                                             '(TITLE:"retinoic acid" OR ABSTRACT:"retinoic acid") AND '
                                              '(zebrafish OR "danio rerio") AND PUB_YEAR:[2015 TO 3000] NOT SRC:PPR')
+        self.assertIn('"retinoic acid"[tiab]', lit.query(request, "pubmed"))
+        # a method asked for is a topic of the paper: in its title or abstract, not anywhere in the full text
+        single = lit.parse("用 single cell RNA sequencing 研究 cdx4 的论文", self.genes)
+        self.assertIn('TITLE:("single-cell" OR "single cell" OR scRNA-seq) OR ABSTRACT:(', lit.query(single))
         self.assertIn('hoxb7a[tiab]', lit.query(request, "pubmed"))
 
     def test_wants(self):

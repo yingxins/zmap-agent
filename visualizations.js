@@ -834,8 +834,9 @@ const ZmapPlots = (() => {
   }
 
   /* Literature next to ZMAP, per cell type: the share of ZMAP cells expressing the gene, as a line from all other
-     cells (grey) to this cell type (coloured), as in the markers view; the papers that name the place (filled: say
-     it is expressed, diamond: study it there, open: say it is not); and ZFIN's source papers. Colour = the group. */
+     cells (grey) to this cell type (coloured), as in the markers view; the papers that name the place (that say
+     it is expressed, study it there, or say it is not); and ZFIN's source papers. Dot size on the left = mean
+     expression. Colour = the group. */
   function literatureCompare(Plotly, host, caption, chart) {
     const colours = {agree: '#1f7a5c', zmap_only: '#2f6fb3', papers_only: '#c2410c'};
     const rows = [...chart.rows].reverse();                     // the first group at the top
@@ -848,9 +849,13 @@ const ZmapPlots = (() => {
         showlegend: false, legendgroup: key};
     };
     const percent = v => `${Math.round(v * 100)}%`;
-    traces.push({type: 'scatter', mode: 'markers', name: t('其他细胞中表达的比例'), x: rows.map(row => (row.outside ?? 0) * 100),
-      y: names, marker: {size: 8, color: '#9aa9ae'}, hovertemplate: '%{text}<extra></extra>',
-      text: rows.map(row => t('{0} 以外的细胞：{1} 表达', row.cell_type, percent(row.outside ?? 0)))});
+    // dot size = mean expression, on one scale for the grey (other cells) and the coloured (this cell type) dots
+    const top = Math.max(0.1, ...rows.map(row => Math.max(row.mean || 0, row.outside_mean || 0)));
+    const dot = v => 5 + 17 * Math.max(0, v || 0) / top;
+    const others = ({type: 'scatter', mode: 'markers', name: t('其他细胞'), legendrank: 1, x: rows.map(row => (row.outside ?? 0) * 100),
+      y: names, marker: {size: rows.map(row => dot(row.outside_mean)), color: '#9aa9ae'}, hovertemplate: '%{text}<extra></extra>',
+      text: rows.map(row => t('{0} 以外的细胞：{1} 表达，平均 {2}', row.cell_type, percent(row.outside ?? 0),
+        (row.outside_mean ?? 0).toFixed(1)))});
     for (const key of ['agree', 'zmap_only', 'papers_only']) {
       const group = rows.filter(row => row.category === key);
       const colour = colours[key];
@@ -858,17 +863,16 @@ const ZmapPlots = (() => {
       // an empty group still gets its legend entry, so all three groups are always named
       traces.push({type: 'scatter', mode: 'markers', name: chart.categories[key], legendgroup: key, showlegend: true,
         x: group.length ? group.map(row => row.share * 100) : [null], y: group.length ? group.map(row => row.cell_type) : [null],
-        marker: {size: 10, color: colour},
+        marker: {size: group.length ? group.map(row => dot(row.mean)) : 10, color: colour, line: {color: '#fff', width: 1}},
         text: group.map(row => t('{0}：{1} 的细胞表达（其他细胞 {2}），平均 {3}', row.cell_type, percent(row.share),
           percent(row.outside ?? 0), row.mean.toFixed(1)) + '<br>' + t('点击看详情')),
         hovertemplate: '%{text}<extra></extra>'});
       const papers = row => row.positive + (row.role || 0) + row.negative;
       traces.push(stick(group, 'x2', () => 0, papers, colour, key));
-      const shape = row => (row.positive ? 'circle' : row.role ? 'diamond' : 'circle-open');
       const said = group.filter(row => papers(row) > 0);
       traces.push({type: 'scatter', mode: 'markers', xaxis: 'x2', legendgroup: key, showlegend: false,
         x: said.map(papers), y: said.map(row => row.cell_type),
-        marker: {color: colour, size: 11, symbol: said.map(shape), line: {color: colour, width: 2}},
+        marker: {color: colour, size: 10},
         text: said.map(row => t('{0}：{1} 篇提到这里（{2} 篇说有表达，{3} 篇研究了它在这里的作用，{4} 篇说没有表达）',
           row.cell_type, papers(row), row.positive, row.role || 0, row.negative) + '<br>' + t('点击看是哪几篇')),
         hovertemplate: '%{text}<extra></extra>'});
@@ -880,16 +884,17 @@ const ZmapPlots = (() => {
           hovertemplate: '%{text}<extra></extra>'});
       }
     }
+    traces.push(others);                                        // on top of the lines' grey ends
     const size = layout(Math.max(300, 26 * names.length + 130));
     const most = Math.max(1, ...rows.map(row => row.positive + (row.role || 0) + row.negative));
     const d = chart.zfin ? [[0, 0.46], [0.54, 0.76], [0.83, 1]] : [[0, 0.6], [0.7, 1]];
     size.xaxis = {...size.xaxis, domain: d[0], range: [0, 105], title: {text: t('ZMAP：表达的细胞比例（%）')}, zeroline: false};
     size.xaxis2 = {domain: d[1], range: [0, most + 0.6], dtick: most > 8 ? undefined : 1, zeroline: false, anchor: 'y',
-      title: {text: t('文献：提到这里的论文数')}, gridcolor: '#e4ecee'};
+      title: {text: t('文献')}, gridcolor: '#e4ecee'};
     if (chart.zfin) {
       const zfin = Math.max(1, ...rows.map(row => row.zfin || 0));
       size.xaxis3 = {domain: d[2], range: [0, zfin + 0.6], dtick: zfin > 8 ? undefined : 1, zeroline: false, anchor: 'y',
-        title: {text: t('ZFIN：注释来源论文数')}, gridcolor: '#e4ecee'};
+        title: {text: 'ZFIN'}, gridcolor: '#e4ecee'};
     }
     size.yaxis = {...size.yaxis, type: 'category', categoryorder: 'array', categoryarray: names, automargin: true};
     size.legend = {orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom'};
@@ -939,7 +944,8 @@ const ZmapPlots = (() => {
         if (!(row.zfin_refs || []).length) list.append(element('li', t('ZFIN 在 ZMAP 的时间范围内没有这里的注释。')));
       } else {
         heading = t('{0}：ZMAP 里 {1}% 的细胞表达，平均 {2}', row.cell_type, (row.share * 100).toFixed(0), row.mean.toFixed(1));
-        list.append(element('li', t('其他所有细胞里 {0}% 表达', ((row.outside ?? 0) * 100).toFixed(0))));
+        list.append(element('li', t('其他所有细胞里 {0}% 表达，平均 {1}', ((row.outside ?? 0) * 100).toFixed(0),
+          (row.outside_mean ?? 0).toFixed(1))));
         list.append(element('li', t('在 {0} / {1} 项 ZMAP 研究里被选为 marker{2}', row.studies, row.studies_total ?? '?',
           row.study_names?.length ? '：' + row.study_names.join(', ') : '')));
       }
