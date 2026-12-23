@@ -2468,7 +2468,8 @@ class Handler(BaseHTTPRequestHandler):
             return True
 
         def among():
-            message, _ = lit.among(last["found"], last["request"], text, dialog.genes, last.get("texts"), last.get("zfin"))
+            message, hits = lit.among(last["found"], last["request"], text, dialog.genes, last.get("texts"), last.get("zfin"))
+            last["among"] = hits                     # 「Do they support each other?」 is then about these
             self.send_json(200, {"message": message, "local_metadata": True, "routing": {**routing, "op": "among"}})
             return True
 
@@ -2506,16 +2507,33 @@ class Handler(BaseHTTPRequestHandler):
                 answer = {"message": str(exc)}
             self.send_json(200, {**answer, "local_metadata": True, "routing": {**routing, "op": "zfin", "gene": genes[0]}})
             return True
-        if last is not None and lit.wants_study_map(text) and (on_literature or lit.wants_literature(text)
+        pronoun = re.search(r"这些|它们|这几篇|这两篇|(?<![a-z])(?:they|them|these|those|this\s+papers|each\s+other)(?![a-z])", text, re.I)
+        if last is not None and lit.wants_study_map(text) and (on_literature or lit.wants_literature(text) or pronoun
                                                                or lit.asks_among(text) or re.search(r"研究|论文|文献|studies|papers", text, re.I)):
-            # 「画一下这些研究的逻辑图」: who cites whom, and what they say at the same place
-            message, chart = lit.study_map(last["found"], last["request"], text, dialog.genes, last.get("texts"))
+            # 「画一下这些研究的逻辑图」: who cites whom, and what they say at the same place; 「Do they support each
+            # other?」 right after a list: those papers
+            only = last.get("among") if pronoun and len(last.get("among") or ()) >= 2 else None
+            message, chart = lit.study_map(last["found"], last["request"], text, dialog.genes, last.get("texts"), only=only)
             reply = {"message": message, "local_metadata": True, "routing": {**routing, "op": "map"}}
             if chart:
                 reply["chart"] = chart
             self.send_json(200, reply)
             return True
-        number = lit.paper_number(text) if last is not None else None
+        number = lit.paper_ref(text, last["found"]) if last is not None else None
+        if number is None and last is not None and last.get("focus") and (lit.THIS_PAPER.search(text) or
+                                                                          (lit.figure_number(text) and on_literature)):
+            number = last["focus"]                    # 「这篇的图 1」「what does figure 1 show」 after a paper
+        if number is not None and last is not None:
+            last["focus"] = number
+        figure_no = lit.figure_number(text) if last is not None else None
+        if number is not None and figure_no is not None:
+            texts = last.setdefault("texts", {})          # 「PMID … 的 figure 1 讲了什么」: the figure and the sentences citing it
+            shown, intro = lit.figure_story(last["found"], texts, number, figure_no)
+            reply = {"message": intro, "local_metadata": True, "routing": {**routing, "op": "figure", "figures": len(shown)}}
+            if shown:
+                reply["figures"] = lit.figure_cards(last["found"], texts, shown)
+            self.send_json(200, reply)
+            return True
         if last is not None and lit.wants_figures(text) and (on_literature or number is not None or lit.wants_literature(text)):
             texts = last.setdefault("texts", {})          # 「第 3 篇的图」「cdx4 在尾芽的图」「看图」
             shown, intro = lit.figures_for(last["found"], texts, last["request"], text, dialog.genes, number)

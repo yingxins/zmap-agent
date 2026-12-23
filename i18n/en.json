@@ -1589,5 +1589,15 @@
  "关系是按规则从原句判断的，不是模型写的；点一个点可以看那篇的原句和图。只发送了论文编号去查参考文献。": "The links are judged by rules from the papers' own sentences, not written by a model; click a paper to see its sentences and figures. Only the papers' ids were sent, to look up their references.",
  "{0} · 研究关系": "{0} · how the studies connect",
  "上一次检索里说到 {0} 在 {1} 的 {2} 篇论文，按年份排；箭头 = 后一篇引用了前一篇。": "The {2} papers from the last search that say where {0} is in {1}, by year; an arrow = the later paper cites the earlier one.",
- "搜论文，给出摘要原句、带出处的概括，和 ZMAP 对照，还能画研究之间的引用关系图": "search papers: abstract sentences, a cited summary, a comparison with ZMAP, and a map of how the studies cite each other"
+ "搜论文，给出摘要原句、带出处的概括，和 ZMAP 对照，还能画研究之间的引用关系图": "search papers: abstract sentences, a cited summary, a comparison with ZMAP, and a map of how the studies cite each other",
+ "在上一次检索的 {0} 篇论文里，用了 {1} 的有 {2} 篇（看了标题、摘要，以及读到全文的 {3} 篇的方法和引言最后一段；只是提到的不算）：": "Of the {0} papers of the last search, {2} used {1} (titles and abstracts were read, and the Methods and the last paragraph of the Introduction of the {3} full texts read; a mention alone does not count):",
+ "没有全文的论文只看了摘要。想逐篇确认，可以重新搜，例如「用 {0} 研究 {1} 的论文」，会读全文的方法部分。": "Papers without a full text were judged by their abstract. To check each paper, search again, e.g. \"papers using {0} to study {1}\": the full texts' Methods are then read.",
+ "这个问题": "this question",
+ "刚才列出的 {0} 篇论文，按年份排；箭头 = 后一篇引用了前一篇。": "The {0} papers just listed, by year; an arrow = the later paper cites the earlier one.",
+ "刚才只列出了 {0} 篇论文，画不出它们之间的关系。": "Only {0} paper was just listed, so there is nothing to connect.",
+ "第 {0} 篇的全文里找不到图 {1}；它有 {2} 张图，说「第 {0} 篇的图」可以全部看。": "Paper {0}'s full text has no figure {1}; it has {2} figures, say \"figures of paper {0}\" to see them all.",
+ "### 第 {0} 篇的图 {1} — {2}": "### Figure {1} of paper {0} — {2}",
+ "结果部分引用这张图的原句（作者自己对这张图的结论）：": "The Results sentences that cite this figure (the authors' own conclusions from it):",
+ "结果部分没有找到引用这张图的句子；图注在图下面。": "No sentence in the Results cites this figure; its legend is under it.",
+ "可以接着问「这篇的图」，或「图 1 讲了什么」（图和结果部分引用它的原句）。": "You can ask next for \"this paper's figures\", or \"what does figure 1 show\" (the figure and the Results sentences citing it)."
 }

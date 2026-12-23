@@ -63,7 +63,10 @@ class LiteratureError(Exception):
 WANTS = re.compile(
     r"文献|论文|(?:之前|以前|已有|已经有|别人|其他人|前人)的?(?:研究|工作|报道|文章)|已发表|发表过|有没有(?:人)?(?:报道|研究)过|报道过|"
     r"pubmed|europe\s*pmc|"
+    r"研究进展|研究现状|相关(?:的)?研究|"
     r"(?<![a-z])(?:papers?|literature|publications?|published|previous(?:ly)?\s+(?:stud(?:y|ies)|work|reports?|reported)|"
+    r"(?:previous|prior|past|earlier|existing|recent|published)\s+(?:research(?:es)?|stud(?:y|ies)|work|findings|reports?)|"
+    r"research(?:es)?\s+(?:on|about|into|of)|related\s+(?:references?|research|stud(?:y|ies)|work)|"
     r"prior\s+(?:stud(?:y|ies)|work)|been\s+reported|reported\s+(?:in|before)|citations?|articles?\s+(?:on|about))(?![a-z])",
     re.I)
 PAPER_NUMBER = re.compile(r"第\s*([1-9]\d?|[一二三四五六七八九十])\s*篇|(?<![a-z])(?:paper|article|reference|ref)\s*#?\s*([1-9]\d?)(?![0-9])|"
@@ -120,6 +123,7 @@ STAGES = (   # ranking only: an AND on a stage would drop most papers, which rar
 EXPRESSION = re.compile(r"express|transcript|in situ|detected|restricted|marker|enriched|localized|domain|"
                         r"up-?regulat|down-?regulat|reporter|labell?ed", re.I)
 SYNONYMS = {     # ZMAP names → what papers write
+    "neurons": ("neuron*",),
     "tailbud": ('"tail bud"', "tailbud"), "presomitic_meso": ('"presomitic mesoderm"', "PSM"),
     "somites": ("somite*",), "notochord": ("notochord",), "neural_crest": ('"neural crest"',),
     "neural_crest_progenitor": ('"neural crest"',), "forerunner_cells": ('"forerunner cells"', '"Kupffer\'s vesicle"'),
@@ -137,7 +141,9 @@ STOPWORDS = {"what", "does", "the", "about", "say", "says", "paper", "papers", "
              "prior", "since", "after", "before", "only", "years", "year", "last", "past", "preprints", "preprint",
              "into", "which", "where", "when", "who", "why", "can", "you", "tell", "me", "please", "of", "in", "on",
              "is", "it", "its", "do", "did", "they", "say", "said", "citations", "citation", "zebrafish", "danio",
-             "rerio", "compare", "compared", "agree", "with", "versus", "europe", "pmc", "cell", "cells", "type", "types"}
+             "rerio", "compare", "compared", "agree", "with", "versus", "europe", "pmc", "cell", "cells", "type", "types",
+             "related", "reference", "references", "research", "researches", "recent", "recently", "latest", "new",
+             "want", "know", "like", "would", "could", "existing", "earlier", "findings", "current", "any", "some"}
 
 
 # ───────────────────────────── 1. the request ─────────────────────────────
@@ -148,6 +154,20 @@ def _sep():
 
 def wants_literature(text):
     return bool(WANTS.search(text))
+
+
+def paper_ref(text, found):
+    """The paper the message names in the last search: 「PMID 41438093」「PMC123」「10.1101/…」, else its number
+    (「第 3 篇」「paper 2」); None if neither."""
+    papers = (found or {}).get("papers") or []
+    for pattern, field in ((r"(?<![0-9])(?:pmid[:\s#]*)?(\d{6,9})(?![0-9])", "pmid"), (r"(PMC\d+)", "pmcid"),
+                           (r"(10\.\d{4,9}/\S+)", "doi")):
+        for match in re.finditer(pattern, text, re.I):
+            value = match.group(1).rstrip(".,;)?").casefold()
+            for n, paper in enumerate(papers, 1):
+                if str(paper.get(field) or "").casefold() == value or (field == "pmid" and str(paper.get("id")) == value):
+                    return n
+    return paper_number(text)
 
 
 def paper_number(text):
@@ -268,8 +288,8 @@ def parse(text, genes, fallback_gene=None):
     """The request in this message. ``fallback_gene``: the gene of the last answer (「文献里怎么说」 after cdx4)."""
     found_genes = _genes(text, genes)
     types = _types(text)
-    if not found_genes and fallback_gene:
-        found_genes = [fallback_gene]
+    if not found_genes and fallback_gene and not (types and _conditions(text)):
+        found_genes = [fallback_gene]       # 「文献怎么说」 after cdx4; not 「single-cell studies of zebrafish neurons」
     since, until = _years(text)
     request = {"genes": found_genes[:3], "types": types[:4], "conditions": _conditions(text),
                "stages": [label for pattern, label in STAGES if re.search(pattern, text, re.I)],
@@ -288,7 +308,7 @@ def empty(request):
 
 ONLY = re.compile(r"只(?:搜|看|要|查|找|保留|用)(?:一下)?|仅(?:搜|看|查)|(?<![a-z])only(?:\s+(?:search|look\s+for|keep|use))?\s+", re.I)
 AMONG = re.compile(r"哪(?:几|两|三|些|一)?篇|哪些(?:论文|文章|文献|研究)|这些(?:论文|文章|文献)(?:里|中)|(?:之前|刚才|上面)(?:搜|找)?(?:到)?的(?:论文|文章|文献)|"
-                   r"(?<![a-z])(?:which\s+(?:papers?|articles?|studies|ones?)|among\s+(?:these|those|them|the\s+(?:papers|results))|"
+                   r"(?<![a-z])(?:which\s+(?:(?:two|three|four|five|\d+|of\s+the(?:se)?)\s+)?(?:papers?|articles?|studies|ones?)|among\s+(?:these|those|them|the\s+(?:papers|results))|"
                    r"in\s+(?:these|those|the\s+previous)\s+(?:papers|results|articles))(?![a-z])", re.I)
 ADD = re.compile(r"^\s*(?:再)?(?:加上|加入|加|添加|还要|也要|也看|再看)\s*|^\s*(?:also|add|plus|include)\s+", re.I)
 DROP = re.compile(r"^\s*(?:去掉|删掉|不要|不看|拿掉|去除)\s*|^\s*(?:remove|drop|without|exclude|no)\s+", re.I)
@@ -311,6 +331,15 @@ def update(request, text, genes):
     size = _size(text)
     if size:
         request["size"] = size
+    if re.search(r"(?:去掉|不要|删掉|不限)(?:这个|那个)?基因|任何基因|基因\s*(?:改成|换成|不限|任意)|"
+                 r"(?<![a-z])(?:any\s+genes?|no\s+(?:specific\s+)?genes?|(?:remove|drop|without)\s+(?:the\s+)?genes?|"
+                 r"genes?\s+(?:changed?\s+to\s+|to\s+|=\s*)?(?:any|none|all))(?![a-z])", text, re.I):
+        if len(request["genes"]) > 1 and re.search(r"任一|任意一个|any\s+of|either", text, re.I):
+            request["gene_mode"] = "any"     # 「cdx4 或 cdx1 任一」
+        else:
+            request["genes"] = []            # 「Gene changed to any」: no gene in the query
+            request["gene_mode"] = None
+        return json.dumps(request, sort_keys=True) != before
     only = ONLY.search(text)
     if only:                                  # 「组织类型只搜 forerunner cells」「only cdx4」: replace what it names
         body = text[only.end():]
@@ -794,6 +823,20 @@ def method_use(paper, label, text=None):
     return "mentioned"
 
 
+def method_sentence(paper, label, text=None):
+    """(where, sentence) that says the paper used the method, or None (method_use, with the sentence to show)."""
+    pattern = re.compile(METHOD_USED[label], re.I)
+    places = [(T("标题"), [paper.get("title") or ""]), (T("摘要"), sentences(paper.get("abstract") or ""))]
+    if text:
+        places += [(T("方法部分"), [s for p in text.get("methods") or () for s in sentences(p)]),
+                   (T("引言最后一段"), sentences(text.get("intro_last") or ""))]
+    for where, group in places:
+        for sentence in group:
+            if pattern.search(sentence):
+                return where, sentence[:400]
+    return None
+
+
 def verify_methods(found, request, limit=VERIFY_PAPERS):
     """The papers that used the methods asked for (METHOD_USED), checked in each paper; the others are left out.
     found is returned unchanged when no such method was asked for; otherwise a copy with "papers" filtered and
@@ -883,6 +926,38 @@ def _get_image(url):
 
 FIGURE_WORDS = re.compile(r"(?:看|显示|给我|有没有|哪些|相关的?|的|里的)\s*(?:原位杂交)?(?:图|图片|图表|插图|figures?)|原位杂交图|"
                           r"(?<![a-z])(?:figures?|figs?\.?|images?|pictures?)(?![a-z])", re.I)
+
+
+FIGURE_NUMBER = re.compile(r"(?<![a-z])(?:figure|fig\.?)\s*(\d{1,2})(?![0-9])|图\s*(\d{1,2})(?![0-9])", re.I)
+THIS_PAPER = re.compile(r"这篇|那篇|该文|这个研究|(?<![a-z])(?:this|that|the\s+same)\s+(?:paper|article|study|one)(?![a-z])", re.I)
+
+
+def figure_number(text):
+    match = FIGURE_NUMBER.search(text)
+    return int(match.group(1) or match.group(2)) if match else None
+
+
+def figure_story(found, texts, number, figure_no):
+    """(shown, intro) for 「Fig. 1 讲了什么」 of paper ``number``: the figure with its legend, and the Results
+    sentences that cite it (the paper's own words on what the figure shows)."""
+    shown, intro = figures_for(found, texts, {"genes": [], "types": []}, "", {}, number)
+    index = number - 1
+    if not shown:
+        return [], intro
+    label = re.compile(rf"(?<![a-z])fig(?:ure)?s?\.?\s*{figure_no}(?![0-9])", re.I)
+    picked = [(i, f) for i, f in shown if label.search(f.get("label") or "") or f.get("label", "").strip() == str(figure_no)]
+    if not picked:
+        return [], T("第 {0} 篇的全文里找不到图 {1}；它有 {2} 张图，说「第 {0} 篇的图」可以全部看。", number, figure_no, len(shown))
+    text_of = texts.get(index) or {}
+    cites = [s for p in text_of.get("results") or () for s in sentences(p) if label.search(s)][:5]
+    paper = found["papers"][index]
+    lines = [T("### 第 {0} 篇的图 {1} — {2}", number, figure_no, link_of(paper)), paper["title"]]
+    if cites:
+        lines.append(T("结果部分引用这张图的原句（作者自己对这张图的结论）："))
+        lines += [f"· “{s[:400]}”" for s in cites]
+    else:
+        lines.append(T("结果部分没有找到引用这张图的句子；图注在图下面。"))
+    return picked, "\n".join(lines)
 
 
 def wants_figures(text):
@@ -1343,7 +1418,10 @@ def compare(gene, papers, request, distribution, texts=None, zfin=None):  # noqa
 REFERENCES = "https://www.ebi.ac.uk/europepmc/webservices/rest/{0}/{1}/references?format=json&pageSize=1000&page=1"
 MAP_PAPERS = 15              # papers in a study map: more is unreadable
 STUDY_MAP = re.compile(r"研究(?:的)?(?:逻辑|脉络|关系|思路)|逻辑图|脉络图|关系图|引用关系|谁引用|互相引用|workflow|"
-                       r"study\s*map|citation\s*(?:map|graph|network)|how\s+(?:do\s+)?(?:the|these)\s+(?:studies|papers)\s+(?:connect|relate)",
+                       r"互相支持|相互支持|相互矛盾|互相矛盾|是否一致|结论(?:之间)?(?:的)?关系|"
+                       r"study\s*map|citation\s*(?:map|graph|network)|how\s+(?:do\s+)?(?:the|these|they)\s+(?:studies|papers)?\s*(?:connect|relate)|"
+                       r"relation(?:ship)?s?\s+(?:between|among|about|of|in)|(?:support|contradict|agree\s+with|disagree\s+with)\s+each\s+other|"
+                       r"consistent\s+with\s+each\s+other|(?:do|does)\s+(?:they|these|those)\s+(?:agree|disagree|conflict)",
                        re.I)
 RELATIONS = ("opposite", "follows_up", "same", "cites")
 
@@ -1375,7 +1453,7 @@ def references(paper):
     return set(value["ids"])
 
 
-def study_map(found, request, text, genes, texts=None, limit=MAP_PAPERS):
+def study_map(found, request, text, genes, texts=None, limit=MAP_PAPERS, only=None):
     """(message, chart or None): the papers of the last search that say where the gene is (expression_mentions; with
     a place in the message, only that place and its tissue / cell types), placed by year, with an arrow when a later
     paper cites an earlier one. The arrow says what the two papers say about a place they share: the same thing;
@@ -1396,6 +1474,10 @@ def study_map(found, request, text, genes, texts=None, limit=MAP_PAPERS):
             held[place] = item
     where = ", ".join(name for _, name in types)
     gene = ", ".join(asked_genes)
+    if only:                                  # 「Do they support each other?」: the papers just listed, all of them
+        by_paper = {i: by_paper.get(i, {}) for i in only if 0 <= i < len(papers)}
+        if len(by_paper) < 2:
+            return T("刚才只列出了 {0} 篇论文，画不出它们之间的关系。", len(by_paper)), None
     if len(by_paper) < 2:
         return ((T("上一次检索的论文里，说到 {0} 在 {1} 的只有 {2} 篇，画不出研究之间的关系。可以换个更宽的检索再试。",
                    gene, where, len(by_paper)) if where else
@@ -1442,28 +1524,32 @@ def study_map(found, request, text, genes, texts=None, limit=MAP_PAPERS):
         paper = papers[i]
         first = (paper.get("authors") or "").split(",")[0].strip()
         found_here = sorted(by_paper[i].values(), key=lambda item: -STRENGTH[item["kind"]])
-        refs, by_sentence = [], {}
+        refs, by_sentence, owners = [], {}, {}
         for item in found_here:
             same = by_sentence.get((item["sentence"], item["kind"]))
             if same is not None:                 # one sentence naming two places: listed once, with both
                 same["place"] += ", " + item["owner"][1]
+                owners[id(same)].append(item["owner"][1])
                 continue
             if len(refs) >= 6:
                 continue
             entry = {"place": item["owner"][1], "kind": item["kind"], "where": item["where"], "sentence": item["sentence"][:400]}
             by_sentence[(item["sentence"], item["kind"])] = entry
-            named = legends.get((i, item["owner"][1]), [])
+            owners[id(entry)] = [item["owner"][1]]
+            refs.append(entry)
+        for entry in refs:                       # a figure legend about any of the entry's places brings its figure
+            named = [label for place in owners[id(entry)] for label in legends.get((i, place), [])]
             figure = next((f for f in ((texts or {}).get(i) or {}).get("figures") or ()
                            if f.get("href") and f.get("label") and f["label"] in named), None)
             if figure:
                 card = figure_cards(found, texts, [(i, figure)])[0]
                 entry["figure"] = {key: card[key] for key in ("src", "label", "figure_url", "license")}
-            refs.append(entry)
         nodes.append({"number": i + 1, "year": paper.get("year") or "", "author": first, "title": paper["title"],
                       "ref": ref_of(paper), "url": paper["url"], "cites_known": cites.get(i) is not None, "findings": refs})
     unknown = sum(1 for i in chosen if cites.get(i) is None)
     counts = {kind: sum(1 for e in edges if e["relation"] == kind) for kind in RELATIONS}
     lines = [T("## {0} 在 {1} 的研究关系图", gene, where) if where else T("## {0} 的研究关系图", gene),
+             T("刚才列出的 {0} 篇论文，按年份排；箭头 = 后一篇引用了前一篇。", len(chosen)) if only else
              T("上一次检索里说到 {0} 在 {1} 的 {2} 篇论文，按年份排；箭头 = 后一篇引用了前一篇。", gene, where, len(chosen)) if where else
              T("上一次检索里说到 {0} 在哪里的 {1} 篇论文，按年份排；箭头 = 后一篇引用了前一篇。", gene, len(chosen))]
     lines.append(T("箭头的颜色看两篇在同一个部位说了什么：相同的发现 {0} 处，在前一篇发现表达的地方研究作用（递进）{1} 处，"
@@ -1627,6 +1713,30 @@ def among(found, request, text, genes, texts=None, zfin=None):
                 if (mark, item["sentence"]) not in entry:
                     entry.append((mark, item["sentence"]))
         hits = [(index, matched[:3]) for index, matched in sorted(by_paper.items())]
+    elif any(label in METHOD_USED for label in conditions):
+        # 「Which studies use scRNA-seq?」: the papers that used it (title / abstract, or the Methods or the last
+        # paragraph of the Introduction of the full texts read), whatever gene their sentences name
+        labels = [label for label in conditions if label in METHOD_USED]
+        for index, paper in enumerate(papers):
+            found_in = [method_sentence(paper, label, (texts or {}).get(index)) for label in labels]
+            if all(found_in):
+                hits.append((index, list(dict.fromkeys(found_in))[:3]))
+        method = "、".join(labels)
+        read = len(texts or {})
+        head = T("在上一次检索的 {0} 篇论文里，用了 {1} 的有 {2} 篇（看了标题、摘要，以及读到全文的 {3} 篇的方法和引言最后一段；只是提到的不算）：",
+                 len(papers), method, len(hits), read)
+        lines = [head]
+        for index, matched in hits:
+            paper = papers[index]
+            lines.append(f"### {paper['title'].rstrip('.')} — {link_of(paper)}")
+            first = paper["authors"].split(",")[0].strip().rstrip(".") if paper["authors"] else ""
+            who = T("{0} 等", first) if first and "," in paper["authors"] else first
+            lines.append(" · ".join(x for x in (who, paper["journal"], paper["year"]) if x))
+            lines += [f"· “{sentence}” [[{where}]]" for where, sentence in matched]
+        if not (found.get("checked") or {}).get("labels"):
+            lines.append(T("没有全文的论文只看了摘要。想逐篇确认，可以重新搜，例如「用 {0} 研究 {1} 的论文」，会读全文的方法部分。",
+                           method, " ".join(request["genes"]) or T("这个问题")))
+        return "\n".join(lines), [index for index, _ in hits]
     else:
         gene_patterns = [_gene_pattern(g) for g in asked_genes]
         condition_patterns = [re.compile(pattern, re.I) for _, label, _, pattern in CONDITIONS if label in conditions]
@@ -1683,6 +1793,8 @@ def paper_detail(found, n):
     if paper.get("preprint"):
         lines.insert(1, T("（预印本，还没有经过同行评审）"))
     lines.append(T("摘要：{0}", paper["abstract"]) if paper["abstract"] else T("这篇在文献库里没有摘要，请点链接看原文。"))
+    if paper.get("open_access") and paper.get("pmcid"):
+        lines.append(T("可以接着问「这篇的图」，或「图 1 讲了什么」（图和结果部分引用它的原句）。"))
     return "\n".join(lines)
 
 
