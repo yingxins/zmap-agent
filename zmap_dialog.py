@@ -2558,11 +2558,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"message": T("没能搜索文献：{0}\n联网后回复「确认」可以再试。", exc), "local_metadata": True,
                                  "routing": {"method": "literature", "op": "error"}})
             return True
+        found = lit.verify_methods(found, request)  # 「用 single cell 的」: each paper checked for using it
         try:                                        # open-access full texts: Results and figure legends, and figures
             limit = int(CONFIG.get("literature_fulltext", lit.FULLTEXT_PAPERS))
         except (TypeError, ValueError):
             limit = lit.FULLTEXT_PAPERS
-        texts = lit.read_fulltexts(found["papers"], limit) if limit > 0 else {}
+        texts = lit.read_fulltexts(found["papers"], limit, clear="checked" not in found) if limit > 0 else {}
         items = lit.evidence(found["papers"], request, texts)
         lines = []
         if items:

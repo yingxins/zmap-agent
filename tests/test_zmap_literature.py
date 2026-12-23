@@ -42,6 +42,45 @@ class LiteratureTests(unittest.TestCase):
         lit.FETCH, lit.CACHE = self._fetch, self._cache
         lit.FIGURE_CACHE, lit.FETCH_IMAGE = self._figures, self._image
 
+    def test_method_checked_in_methods_or_introduction(self):
+        """「用 single cell 的论文」: a paper counts when its abstract, Methods or the Introduction's last paragraph
+        says it used single-cell sequencing; a mention elsewhere, or a single-cell suspension for FACS, does not."""
+        def jats(intro, methods, results="cdx4 is expressed in the tailbud of zebrafish embryos at 10 hpf."):
+            return (f"<article><body><sec><title>Introduction</title><p>{'Background on posterior body patterning. ' * 2}</p>"
+                    f"<p>{intro}</p></sec><sec><title>Results</title><p>{results} Previous single-cell RNA-seq atlases "
+                    f"exist.</p></sec><sec sec-type='materials|methods'><title>Materials and methods</title>"
+                    f"<p>{methods}</p></sec></body></article>").encode()
+        texts = {
+            "PMC1": jats("Here we used single-cell RNA sequencing to follow tailbud cells.", "Fish were raised at 28.5 C as usual."),
+            "PMC2": jats("Here we study cdx4 in the tailbud.", "Libraries were made with the 10x Genomics Chromium v3 kit."),
+            "PMC3": jats("Here we study cdx4 in the tailbud.", "A single-cell suspension was sorted by FACS for qPCR."),
+        }
+
+        def fetch(url):
+            for pmcid, raw in texts.items():
+                if f"/{pmcid}/fullTextXML" in url:
+                    return raw
+            raise lit.LiteratureError("not found", 404)
+        lit.FETCH = fetch
+        paper = {"title": "Cdx4 in the tailbud", "abstract": "We study cdx4 in zebrafish.", "open_access": True}
+        papers = [dict(paper, pmcid="PMC1"), dict(paper, pmcid="PMC2"), dict(paper, pmcid="PMC3"),
+                  dict(paper, pmcid="", open_access=False),
+                  dict(paper, pmcid="", open_access=False, abstract="Using scRNA-seq we profiled cdx4 mutants.")]
+        self.assertEqual(lit.parse_jats(texts["PMC1"])["intro_last"],
+                         "Here we used single-cell RNA sequencing to follow tailbud cells.")
+        request = lit.parse("用 single cell RNA sequencing 研究 cdx4 的论文", self.genes)
+        self.assertEqual(request["conditions"], ["single-cell"])
+        self.assertIn('("single-cell" OR "single cell" OR scRNA-seq)', lit.query(request))   # the full text, then checked
+        self.assertNotIn("TITLE:(\"single", lit.query(request))
+        found = lit.verify_methods({"papers": papers, "hits": 5}, request)
+        self.assertEqual([p["pmcid"] for p in found["papers"]], ["PMC1", "PMC2", ""])
+        self.assertEqual(found["checked"], {"labels": ["single-cell"], "read": 5, "kept": 3,
+                                            "by": {"intro": 1, "methods": 1, "abstract": 1}, "mentioned": 1, "unknown": 1})
+        self.assertIn("方法部分", found["papers"][1]["method_note"])
+        self.assertIn("1 篇只是提到", lit.checked_line(found))
+        plain = lit.parse("cdx4 在尾芽里的表达，文献怎么说", self.genes)
+        self.assertIs(lit.verify_methods({"papers": papers, "hits": 5}, plain)["papers"], papers)
+
     def test_fulltext_and_figures(self):
         request = lit.parse("cdx4 在尾芽里的表达，文献怎么说", self.genes)
         found = lit.search(request)
@@ -97,9 +136,9 @@ class LiteratureTests(unittest.TestCase):
                                              '(TITLE:"retinoic acid" OR ABSTRACT:"retinoic acid") AND '
                                              '(zebrafish OR "danio rerio") AND PUB_YEAR:[2015 TO 3000] NOT SRC:PPR')
         self.assertIn('"retinoic acid"[tiab]', lit.query(request, "pubmed"))
-        # a method asked for is a topic of the paper: in its title or abstract, not anywhere in the full text
+        # a method is searched in the full text and then checked in each paper (test_method_checked_in_methods_…)
         single = lit.parse("用 single cell RNA sequencing 研究 cdx4 的论文", self.genes)
-        self.assertIn('TITLE:("single-cell" OR "single cell" OR scRNA-seq) OR ABSTRACT:(', lit.query(single))
+        self.assertNotIn("TITLE:", lit.query(single))
         self.assertIn('hoxb7a[tiab]', lit.query(request, "pubmed"))
 
     def test_wants(self):

@@ -94,6 +94,24 @@ CONDITIONS = (
     (r"原位杂交|in\s+situ|(?<![a-z])wish(?![a-z])", "in situ", '"in situ"', r"in situ"),
     (r"谱系|lineage|fate\s+map", "lineage", "(lineage OR \"fate map*\")", r"lineage|fate map"),
 )
+# Methods whose use is checked in each paper, not taken from a mention: the title or abstract says the paper used it,
+# or its Methods or the last paragraph of its Introduction (where the aims are set out) do. "single-cell suspension"
+# (a FACS step) or "previous single-cell studies" is not using single-cell sequencing.
+METHOD_USED = {
+    "single-cell": r"single[- ]cell (?:RNA|transcriptom\w*|sequenc\w*|ATAC|multi-?om\w*|profil\w*|atlas|resolution|analys\w*)|"
+                   r"(?<![A-Za-z])s[cn](?:RNA|ATAC)-?seq|single[- ]nucle\w* (?:RNA|sequenc\w*)|10x Genomics|Chromium|"
+                   r"Drop-?seq|inDrops?(?![a-z])|Smart-?seq|sci-RNA-seq|SPLiT-seq|CEL-seq|Seq-Well",
+    "in situ": r"in situ hybridi[sz]ation|(?<![A-Za-z])(?:WISH|HCR|FISH)(?![A-Za-z])|RNAscope",
+    "lineage": r"lineage (?:trac\w*|analys\w*|label\w*)|fate[- ]map\w*|photoconver\w*|clonal analys\w*",
+    "knockdown": r"morpholino|(?<![A-Za-z])MOs?(?![A-Za-z])|knock-?down",
+    "knockout": r"CRISPR|Cas9|TALEN|knock-?out",
+    "overexpression": r"overexpress\w*|mRNA (?:was |were )?inject\w*",
+}
+VERIFY_PAPERS = 100          # at most this many papers checked against their full text
+def where_used(where):
+    return {"abstract": T("摘要里"), "methods": T("方法部分"), "intro": T("引言最后一段")}[where]
+
+
 STAGES = (   # ranking only: an AND on a stage would drop most papers, which rarely name it in the abstract
     (r"卵裂|cleavage", "cleavage"), (r"囊胚|blastula", "blastula"), (r"原肠|gastrul", "gastrula"),
     (r"体节期|somitogenesis|segmentation", "somitogenesis"), (r"咽囊期|pharyngula", "pharyngula"),
@@ -378,9 +396,15 @@ def query(request, source="europepmc"):
                 if term not in terms:
                     terms.append(term)
         parts.append(terms[0] if len(terms) == 1 else "(" + " OR ".join(terms) + ")")
-    # topic words (methods, conditions, phrases) must be in the title or abstract: Europe PMC otherwise matches the
-    # whole open-access text, and a cdx4 paper that says "single cell" once in its Methods is not a single-cell paper
-    topics = [next(term for _, name, term, _ in CONDITIONS if name == label) for label in request["conditions"]]
+    # other topic words (conditions, phrases) must be in the title or abstract: Europe PMC otherwise matches the whole
+    # open-access text, where a word said once in passing does not make the paper about it
+    # A method (METHOD_USED) is searched in the full text too: each paper is then checked for using it (verify_methods)
+    for label in request["conditions"]:
+        if label in METHOD_USED:
+            term = next(term for _, name, term, _ in CONDITIONS if name == label)
+            parts.append(term)
+    topics = [next(term for _, name, term, _ in CONDITIONS if name == label) for label in request["conditions"]
+              if label not in METHOD_USED]
     topics += [f'"{p}"' for p in request["phrases"]]
     topics += [_quote(w) for w in request.get("words") or []]
     for term in topics:
@@ -669,6 +693,27 @@ def parse_jats(raw):
                 value = text(paragraph)
                 if len(value) > 30:
                     results.append(value[:4000])
+    methods, seen = [], set()
+    for sec in root.iter("sec"):
+        title = sec.findtext("title") or ""
+        if re.search(r"method|materials|experimental procedure", title, re.I) or \
+                re.search(r"method|materials", sec.get("sec-type") or "", re.I):
+            for paragraph in sec.iter("p"):
+                if id(paragraph) not in in_floats and id(paragraph) not in seen:
+                    seen.add(id(paragraph))
+                    value = text(paragraph)
+                    if len(value) > 30:
+                        methods.append(value[:4000])
+    intro = []
+    body = root.find("body")
+    for sec in root.iter("sec"):
+        if re.search(r"introduction|background", sec.findtext("title") or "", re.I) or \
+                "intro" in (sec.get("sec-type") or "").casefold():
+            intro = [text(p) for p in sec.iter("p") if id(p) not in in_floats]
+            break
+    if not intro and body is not None:            # no titled Introduction: the paragraphs before the first section
+        intro = [text(p) for p in body.findall("p")]
+    intro = [p for p in intro if len(p) > 30]
     figures = []
     for fig in root.iter("fig"):
         graphic = fig.find(".//graphic")
@@ -682,7 +727,8 @@ def parse_jats(raw):
         ref = licence.find(ALI)
         words = text(licence)
         license_text = words if 0 < len(words) <= 80 else (licence.get(XLINK) or (ref.text if ref is not None else "") or words[:200])
-    return {"results": results[:400], "figures": figures[:40], "license": license_text.strip()}
+    return {"results": results[:400], "figures": figures[:40], "license": license_text.strip(),
+            "methods": methods[:300], "intro_last": intro[-1][:4000] if intro else ""}
 
 
 def fulltext(paper):
@@ -701,23 +747,24 @@ def fulltext(paper):
                     missing += 1
                     continue
                 raise
-            if text["results"] or text["figures"]:
+            if text["results"] or text["figures"] or text["methods"]:
                 return text
             missing += 1
         return {"missing": True}                  # remembered: no full text for this one
 
     try:
-        value, _ = _cached(json.dumps(["fulltext", pmcid]), fetch)
+        value, _ = _cached(json.dumps(["fulltext2", pmcid]), fetch)     # 2: with Methods and the Introduction
     except (LiteratureError, ElementTree.ParseError, ValueError) as exc:
         FAILURES.append(f"{pmcid}: {exc}")
         return None
     return None if value.get("missing") else value
 
 
-def read_fulltexts(papers, limit=FULLTEXT_PAPERS):
+def read_fulltexts(papers, limit=FULLTEXT_PAPERS, clear=True):
     """{paper index: fulltext} for the first ``limit`` open-access papers that have one. Failures are kept in
     FAILURES; after three in a row the rest are not tried (the service is down or unreachable)."""
-    FAILURES.clear()
+    if clear:
+        FAILURES.clear()
     texts = {}
     for index, paper in enumerate(papers):
         if len(texts) >= limit:
@@ -730,6 +777,67 @@ def read_fulltexts(papers, limit=FULLTEXT_PAPERS):
                 texts[index] = text
                 paper["figures"] = sum(1 for f in text["figures"] if f.get("href"))
     return texts
+
+
+def method_use(paper, label, text=None):
+    """Where the paper says it used the method: "abstract", "methods", "intro"; "mentioned" when its full text
+    has it nowhere there; None when that cannot be told (no open-access full text)."""
+    pattern = re.compile(METHOD_USED[label], re.I)
+    if pattern.search(f"{paper.get('title', '')} {paper.get('abstract', '')}"):
+        return "abstract"
+    if text is None:
+        return None
+    if any(pattern.search(p) for p in text.get("methods") or ()):
+        return "methods"
+    if pattern.search(text.get("intro_last") or ""):
+        return "intro"
+    return "mentioned"
+
+
+def verify_methods(found, request, limit=VERIFY_PAPERS):
+    """The papers that used the methods asked for (METHOD_USED), checked in each paper; the others are left out.
+    found is returned unchanged when no such method was asked for; otherwise a copy with "papers" filtered and
+    "checked" = {"labels", "read", "kept", "by": {where: n}, "mentioned", "unknown"}."""
+    labels = [label for label in request.get("conditions") or () if label in METHOD_USED]
+    if not labels:
+        return found
+    FAILURES.clear()
+    kept, by, mentioned, unknown, tried = [], {}, 0, 0, 0
+    for paper in found["papers"]:
+        where_all, text, fetched = [], None, False
+        for label in labels:
+            where = method_use(paper, label)
+            if where is None and not fetched and tried < limit and paper.get("pmcid") and paper.get("open_access") \
+                    and not (len(FAILURES) >= 3 and tried <= len(FAILURES)):
+                fetched, tried = True, tried + 1
+                text = fulltext(paper)
+            if where is None and text is not None:
+                where = method_use(paper, label, text)
+            where_all.append(where)
+        if all(w in ("abstract", "methods", "intro") for w in where_all):
+            paper = dict(paper, method_note=T("用了 {0}：{1}", "、".join(T(l) for l in labels),
+                                                "、".join(sorted({where_used(w) for w in where_all}))))
+            kept.append(paper)
+            for w in set(where_all):
+                by[w] = by.get(w, 0) + 1
+        elif "mentioned" in where_all:
+            mentioned += 1
+        else:
+            unknown += 1
+    return dict(found, papers=kept, checked={"labels": labels, "read": len(found["papers"]), "kept": len(kept),
+                                             "by": by, "mentioned": mentioned, "unknown": unknown})
+
+
+def checked_line(found):
+    """「检查了方法」: how many papers used the method, and how many were left out."""
+    checked = found.get("checked")
+    if not checked:
+        return ""
+    names = "、".join(T(l) for l in checked["labels"])
+    where = _sep().join(T("{0} {1} 篇", where_used(w), n) for w, n in sorted(checked["by"].items(), key=lambda kv: -kv[1]))
+    return T("逐篇确认是否用了 {0}（看摘要，再看全文的方法和引言最后一段）：{1} 篇里 {2} 篇用了（{3}）；"
+             "{4} 篇只是提到、方法里没有用，{5} 篇没有开放全文、摘要也没说，没法确认，都没有算进来。",
+             names, checked["read"], checked["kept"], where or "—", checked["mentioned"], checked["unknown"])
 
 
 def figure_candidates(pmcid, href):
@@ -1241,6 +1349,10 @@ def describe(request):
             T("{0}（{1}）", name, " OR ".join(type_terms(name))) for _, name in request["types"])))
     if request["conditions"]:
         lines.append(T("· 条件 / 方法：{0}", _sep().join(request["conditions"])))
+        checked = [label for label in request["conditions"] if label in METHOD_USED]
+        if checked:
+            lines.append(T("  搜到后逐篇确认是否真的用了 {0}：摘要里说用了，或全文的方法、引言最后一段里有；只是提到的不算。"
+                           "要读开放获取的全文，会慢一些。", "、".join(checked)))
     if request["phrases"] or request.get("words"):
         lines.append(T("· 其他词：{0}", _sep().join(request["phrases"] + list(request.get("words") or []))))
     if request["stages"]:
@@ -1271,6 +1383,8 @@ def paper_row(n, paper):
         flags.append(T("开放获取"))
     if paper.get("figures"):
         flags.append(T("全文 · {0} 张图", paper["figures"]))
+    if paper.get("method_note"):
+        flags.append(paper["method_note"])
     return [str(n), paper["year"], title, paper["journal"] or "—", [{"label": ref_of(paper), "href": paper["url"]}],
             _sep().join(flags) or "—"]
 
@@ -1279,10 +1393,13 @@ def report(question, request, found, items, lines, comparison, texts=None, zfin_
     """The reply: what the papers say (summary, then their own sentences), ZMAP next to them, and the list."""
     papers = found["papers"]
     shown = sorted({e["paper"] for e in items})
+    read = (found.get("checked") or {}).get("read", len(papers))
     head = [T("文献检索 · {0}：{1}", found["source"], found["query"]),
-            (T("共 {0:,} 篇符合，全部 {1} 篇都读了；其中 {2} 篇里有直接相关的句子。", found["hits"], len(papers), len(shown))
-             if len(papers) >= found["hits"] else
-             T("共 {0:,} 篇符合，读了相关度最高的 {1} 篇；其中 {2} 篇里有直接相关的句子。", found["hits"], len(papers), len(shown)))]
+            (T("共 {0:,} 篇符合，全部 {1} 篇都读了；其中 {2} 篇里有直接相关的句子。", found["hits"], read, len(shown))
+             if read >= found["hits"] else
+             T("共 {0:,} 篇符合，读了相关度最高的 {1} 篇；其中 {2} 篇里有直接相关的句子。", found["hits"], read, len(shown)))]
+    if found.get("checked"):
+        head.append(checked_line(found))
     if FAILURES:
         head.append(T("（有 {0} 篇开放获取论文的全文没能读到：{1}）", len(FAILURES), FAILURES[0]))
     if texts:
