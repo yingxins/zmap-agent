@@ -121,7 +121,7 @@
 // ───────── 护栏：应该追问或说明而不是乱调用 ─────────
 {"id":"guard-two-genes","tags":["guard"],"text":"cdx4 和 tbx6 的表达","expect":{"route":"none","contains":["多个基因"]}}
 {"id":"guard-de","tags":["guard"],"text":"cdx4 的差异表达","expect":{"route":"none","contains":["另一个分析流程"]}}
-{"id":"guard-enrichment","tags":["guard"],"text":"做个富集分析","expect":{"route":"none","contains":["另一个分析流程"]}}
+{"id":"guard-enrichment","tags":["guard","enrichment"],"text":"做个富集分析","expect":{"route":"enrichment.need_input","contains":["差异表达"]},"note":"以前不支持；现在先问用哪组基因"}
 {"id":"guard-time-curve","tags":["guard"],"text":"cdx4 的发育曲线","expect":{"route":"none","contains":["UMAP"]}}
 {"id":"guard-zmap-promoter","tags":["guard"],"text":"ZMAP 里 cdx4 的启动子","expect":{"route":"none","contains":["Zebrahub"]}}
 {"id":"guard-status-no-id","tags":["guard"],"text":"查一下状态","expect":{"route":"none","contains":["任务编号"]}}
@@ -460,3 +460,12 @@
 {"id":"r2-help-zh","tags":["help","r2"],"text":"你好","expect":{"route":"help","contains":["Literature search"]}}
 {"id":"r2-help-en","tags":["help","r2"],"text":"what can you do?","expect":{"route":"help","contains":["Data Processing","ZMAP search","Literature search"]}}
 {"id":"r2-scope-food","tags":["negative","r2"],"text":"ginger好吃吗","expect":{"route":"scope","not_route":"literature.*"}}
+{"id":"enrich-de-flow","tags":["enrichment","upload","multiturn"],"upload":"haley","turns":[{"text":"当前文件里 RA 和 WT 的差异表达基因","expect":{"route":"ask.differential"}},{"text":"用 Wilcoxon","expect":{"route":"ask.differential"}},{"text":"确认","expect":{"route":"query.differential_expression"}},{"text":"做 KEGG 和 GO 富集","expect":{"route":"enrichment.question","contains":["RA 相对 WT","KEGG","GSEA","这次差异表达检验过的所有基因"]}},{"text":"去掉 GO CC","expect":{"route":"enrichment.question","not_contains":["GO 细胞组分"]}},{"text":"最小 5 个基因","expect":{"route":"enrichment.question","contains":["5–500"]}},{"text":"确认","expect":{"route":"enrichment.result","contains":["通路富集结果"]}}],"note":"差异表达之后做富集：ORA + GSEA，本机计算"}
+{"id":"enrich-genes","tags":["enrichment","multiturn"],"turns":[{"text":"对 her1 her7 dlc tbx16 msgn1 做 GO 富集","expect":{"route":"enrichment.question","contains":["her1","ORA","所选数据库里有注释的全部基因"],"not_contains":["Reactome"]}},{"text":"确认","expect":{"route":"enrichment.result","contains":["somitogenesis"]}}]}
+{"id":"enrich-genes-en","tags":["enrichment","english"],"text":"KEGG enrichment of her1 her7 dlc tbx16 msgn1","expect":{"route":"enrichment.question","contains":["her1"]}}
+{"id":"enrich-markers","tags":["enrichment","markers","multiturn"],"turns":[{"text":"notochord 的 marker 富集在哪些通路","expect":{"route":"enrichment.question","contains":["notochord","ZMAP 参考图谱里的全部基因"]}},{"text":"确认","expect":{"route":"enrichment.result"}}]}
+{"id":"enrich-need-input","tags":["enrichment"],"text":"做 KEGG 富集","expect":{"route":"enrichment.need_input","contains":["差异表达"]}}
+{"id":"enrich-need-input-en","tags":["enrichment","english"],"text":"run GSEA on my DE results","expect":{"route":"enrichment.need_input"}}
+{"id":"enrich-gsea-needs-ranking","tags":["enrichment","multiturn"],"turns":[{"text":"对 her1 her7 dlc tbx16 msgn1 做富集","expect":{"route":"enrichment.question"}},{"text":"只做 GSEA","expect":{"route":"enrichment.question","contains":["GSEA 要用全部基因的排序"]}},{"text":"确认","expect":{"route":"enrichment.question","contains":["还不能开始"]}},{"text":"取消","expect":{"route":"enrichment.cancel"}}]}
+{"id":"enrich-not-markers-explain","tags":["enrichment","negative"],"text":"marker 表里的 enrich_mean 是什么","expect":{"not_route":"enrichment.*"}}
+{"id":"enrich-other-question-keeps-plan","tags":["enrichment","multiturn"],"turns":[{"text":"对 her1 her7 dlc tbx16 msgn1 做 Reactome 富集","expect":{"route":"enrichment.question","contains":["Reactome"]}},{"text":"cdx4在zmap上的表达","expect":{"route":"portal"}},{"text":"确认","expect":{"route":"enrichment.result"}}],"note":"中间问别的，计划还在"}

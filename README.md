@@ -18,7 +18,8 @@ What it can do with an uploaded `.h5ad`:
 - **Plot**: distributions with a draggable threshold (save a filtered copy), UMAP / PCA from `obsm`, gene panels
   side by side with the ZMAP website's UMAP.
 - **Compute locally**: differential expression (Wilcoxon + BH), marker genes, comparison with ZMAP by cell type,
-  PCA permutation tests, differential abundance of cell types (propeller).
+  PCA permutation tests, differential abundance of cell types (propeller), pathway enrichment (KEGG, GO, Reactome;
+  ORA and preranked GSEA).
 - **Run jobs on the cluster** (each job shows a plan and waits for confirmation before anything is sent):
   ZMAP cell-type / tissue / stage annotation and projection onto the ZMAP UMAP (zmap-tools), doublet detection
   (Scrublet, scDblFinder), recomputing PCA / UMAP (scanpy, parameter grids side by side), batch-effect removal with
@@ -195,6 +196,27 @@ change any of them ("reference RA", "sample column fish_id", "use edgeR", "min_c
 The cluster side needs `pydeseq2`, `pertpy[jax]` and `mudata` in the `integrate_python` environment (or
 `diff_python`), and Bioconductor `edgeR` in the R of `doublet_rscript` (or `edger_rscript`); when one is missing the
 reply gives the one-line install command.
+
+### Pathway enrichment (local)
+
+"Run KEGG and GO enrichment" after a differential expression, "GO enrichment of her1 her7 dlc tbx16 msgn1", or
+"which pathways are the notochord markers enriched in" first show a plan — input, background, databases, methods,
+thresholds — that can be edited ("only KEGG", "remove GO CC", "only GSEA", "2000 permutations", "min size 10",
+"up only", "all cell types") and runs on "confirm":
+
+- **Gene sets** for zebrafish: KEGG pathways (`dre`, KEGG REST), GO biological process / molecular function /
+  cellular component (ZFIN's annotations, propagated up `is_a` and `part_of`; `NOT` annotations left out) and
+  Reactome (the Danio rerio rows of `NCBI2Reactome_All_Levels.txt`). They are downloaded on first use into
+  `cache/genesets/` and refreshed after 90 days; genes are matched by symbol. KEGG's data are free for academic use
+  but not for redistribution, so they stay in the local cache and are never part of this repository.
+- **ORA**: one-sided hypergeometric test with BH correction, against the genes the DE tested (or, for a pasted list,
+  all annotated genes; for ZMAP markers, the genes of the ZMAP reference), up- and down-regulated genes separately.
+- **GSEA**: preranked (sign(log2FC) · −log10 p, or log2FC), weight 1, gene-set permutations, NES and FDR as in
+  Subramanian et al. 2005; gene sets of 15–500 genes by default.
+- Both are written in numpy (gseapy needs scipy, which does not load on every machine); on test data the
+  enrichment scores equal gseapy's and NES agree within permutation noise. A dot plot per database and method;
+  clicking a pathway shows its genes coloured by the DE's direction, the GSEA running score, and links to KEGG
+  (with the genes marked on the pathway map), Reactome or AmiGO. The full table goes to `exports/`.
 
 ### ZMAP annotation and projection (cluster, zmap-tools)
 

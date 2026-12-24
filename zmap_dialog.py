@@ -274,6 +274,8 @@ class Dialog:
         self.pending_save = None         # {upload_id, name, original}: a computed file waiting for 「保存/不保存」
         self.pending_differential = None  # (context, plan) waiting for 「确认」 before DE / DA (zmap_differential)
         self.pending_preprocess = None   # (context, plan) waiting for 「确认」 before preprocessing (zmap_preprocess)
+        self.pending_enrichment = None   # an enrichment plan waiting for 「确认」 (zmap_enrich)
+        self.last_de = None              # the last DE table: {csv, label, method, file}, the input of 「做 KEGG 富集」
         self.pending_literature = None   # a literature request waiting for 「确认」 before it is sent (zmap_literature)
         self.literature_last = None      # the last literature search: {request, found}, for 「第 3 篇讲了什么」
         self.plot_preference = {}        # upload id → "existing" once the user chose to plot what the file has
@@ -810,6 +812,9 @@ class Dialog:
             target = target.with_name(re.sub(r"[^\w.\-]+", "_", target.name))
             target.write_text(text, encoding="utf-8")
             reply["message"] += "\n" + T("完整结果表：{0}", target.relative_to(HERE))
+            if plan.get("kind") == "de":
+                self.last_de = {"csv": str(target), "label": T("{0} 相对 {1}", plan["groups"][1], plan["groups"][0]),
+                                "method": plan["method"], "file": file["name"]}
             if plan.get("kind") == "de":
                 from zmap_de import pseudobulk_charts
 
@@ -1876,6 +1881,14 @@ class Handler(BaseHTTPRequestHandler):
             ongoing = following(self.server.dialog_for(asked["_tab"]))
             if ongoing is not None:      # 「接着：…」 on the page, with 「这是新问题」 to ask again as new
                 data = {**data, "following": ongoing.name}
+        routing_now = (data.get("routing") or {}) if isinstance(data, dict) else {}
+        if routing_now.get("op") == "differential_expression" and data.get("export"):
+            tab = (asked or {}).get("_tab") if asked is not None else getattr(self, "current_tab", None)
+            if tab is not None:                  # the input of 「做 KEGG 富集」 (zmap_enrich)
+                query = routing_now.get("query") or {}
+                self.server.dialog_for(tab).last_de = {
+                    "csv": str(data["export"]), "label": T("{0} 相对 {1}", query.get("a", "?"), query.get("b", "?")),
+                    "method": "wilcoxon", "file": (data.get("dataset_context") or {}).get("name", "")}
         topic = data.pop("_topic", None) if isinstance(data, dict) else None
         if topic is not None:
             tab = (asked or {}).get("_tab") if asked is not None else getattr(self, "current_tab", None)
@@ -2366,6 +2379,85 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"message": str(exc), "local_metadata": True, "routing": {"method": "harmony_question"}})
             return True
         return ask(context, plan)
+
+    def try_enrichment(self, tab_id, text, context):
+        """「做 KEGG / GO / Reactome 富集」「GSEA」: on the last DE table, a pasted gene list or a ZMAP cell type's
+        markers; the plan is confirmed first, then it runs here (zmap_enrich)."""
+        import zmap_enrich as en
+
+        dialog = self.server.dialog_for(tab_id)
+        routing = {"method": "enrichment"}
+
+        def ask(plan, lead=""):
+            dialog.pending_enrichment = plan
+            problem = en.check(plan)
+            message = "\n".join(x for x in (lead, en.question(plan), problem and T("注意：{0}", problem)) if x)
+            self.send_json(200, {"message": message, "local_metadata": True, "routing": {**routing, "op": "question"}})
+            return True
+
+        plan = dialog.pending_enrichment
+        if plan is not None:
+            if en.CANCEL.match(text):
+                dialog.pending_enrichment = None
+                self.send_json(200, {"message": T("已取消通路富集。"), "local_metadata": True,
+                                     "routing": {**routing, "op": "cancel"}})
+                return True
+            if en.CONFIRM.match(text):
+                problem = en.check(plan)
+                if problem:
+                    return ask(plan, T("还不能开始：{0}", problem))
+                dialog.pending_enrichment = None
+                try:
+                    data, summary = en.run(plan)
+                except en.EnrichmentError as exc:
+                    self.send_json(200, {"message": T("通路富集没有完成：{0}", exc), "local_metadata": True,
+                                         "routing": {**routing, "op": "failed"}})
+                    return True
+                except (OSError, ValueError, KeyError, MemoryError) as exc:
+                    self.send_json(200, {"message": T("通路富集没有完成（{0}：{1}）。", type(exc).__name__, exc),
+                                         "local_metadata": True, "routing": {**routing, "op": "failed"}})
+                    return True
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                message, table, options, _ = en.reply(plan, data, stamp, summary)
+                dialog.last_enrichment = {"plan": plan, "data": data}
+                reply = {"message": message, "local_metadata": True, "routing": {**routing, "op": "result"}}
+                if table:
+                    reply["table"] = table
+                if len(options) == 1:
+                    reply["chart"] = options[0]["chart"]
+                elif options:
+                    reply["plot_options"], reply["plot_start"] = options, 0
+                self.send_json(200, reply)
+                return True
+            if en.update(plan, text):
+                return ask(plan, T("已修改："))
+            if not en.wants_enrichment(text):
+                return False                   # another question: the plan stays open
+        if not en.wants_enrichment(text):
+            return False
+        from zmap_markers import MarkersUnavailable, find_types, table as marker_table
+
+        genes = en.genes_in(text, dialog.genes)
+        types = find_types(text)
+        try:
+            if len(genes) >= en.MIN_GENES:
+                plan = en.plan_from_genes(genes)
+            elif types and (re.search(r"marker|标记|zmap|参考", text, re.I) or dialog.last_de is None):
+                level, name = types[0]
+                rows = marker_table(level)[name]
+                plan = en.plan_from_markers(level, name, [r["gene"] for r in rows])
+            elif dialog.last_de and Path(dialog.last_de["csv"]).is_file():
+                plan = en.plan_from_de(dialog.last_de)
+            else:
+                self.send_json(200, {"message": en.need_input(), "local_metadata": True,
+                                     "routing": {**routing, "op": "need_input"}})
+                return True
+        except (en.EnrichmentError, MarkersUnavailable, KeyError, OSError) as exc:
+            self.send_json(200, {"message": str(exc) or T("没有找到可以做富集的基因。"), "local_metadata": True,
+                                 "routing": {**routing, "op": "need_input"}})
+            return True
+        en.update(plan, text, first=True)      # 「做 GO 富集」「只用 KEGG」: the first message can already set the plan
+        return ask(plan)
 
     def try_qc(self, tab_id, text, context):
         """「去掉低质量的细胞和基因」: the four scanpy QC metrics as violins with draggable thresholds; saving
@@ -3178,6 +3270,9 @@ class Handler(BaseHTTPRequestHandler):
         if card.action == "literature":
             if self.try_literature(tab_id, f"{text} {card_cue(card)}", context):
                 return True
+        if card.action == "enrichment":
+            if self.try_enrichment(tab_id, f"{text} {card_cue(card)}", context):
+                return True
         if card.action == "preprocess":
             if self.try_preprocess(tab_id, combined, context):
                 return True
@@ -3861,6 +3956,11 @@ def step_literature(handler, ask):
     return handler.try_literature(ask.tab_id, ask.raw, ask.context, ask.gene_context)
 
 
+def step_enrichment(handler, ask):
+    """「做 KEGG 富集」「GSEA」「这些基因富集在哪些通路」: pathway enrichment, confirmed first (zmap_enrich)."""
+    return handler.try_enrichment(ask.tab_id, ask.raw, ask.context)
+
+
 def step_qc(handler, ask):
     """「去掉低质量的细胞和基因」「min_genes 200」: QC distributions and thresholds (zmap_qc)."""
     return handler.try_qc(ask.tab_id, ask.raw, ask.context)
@@ -3940,6 +4040,7 @@ ASK_STEPS = (
     ("pending_intent", step_pending_intent),
     ("label_column", step_label_column),
     ("literature", step_literature),
+    ("enrichment", step_enrichment),
     ("agent", step_agent),
     ("scope", step_scope),
     ("help", step_help),

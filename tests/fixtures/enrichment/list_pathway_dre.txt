@@ -1,0 +1,3 @@
+dre04310	Wnt signaling pathway - Danio rerio (zebrafish)
+dre04330	Notch signaling pathway - Danio rerio (zebrafish)
+dre04340	Hedgehog signaling pathway - Danio rerio (zebrafish)

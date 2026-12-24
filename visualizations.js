@@ -973,6 +973,91 @@ const ZmapPlots = (() => {
     });
   }
 
+  /* Pathway enrichment: one row per term, the most significant at the top. GSEA: x = NES (dashed line at 0), ORA:
+     x = gene ratio; dot size = genes (leading edge / overlap), colour = −log10 FDR. A click on a term shows its
+     genes (red / blue by the DE's log2FC), GSEA's running score with the hits, and links to the database. */
+  function enrichment(Plotly, host, caption, chart) {
+    const rows = chart.rows.slice().reverse();               // Plotly draws the first category at the bottom
+    const gsea = chart.method === 'gsea';
+    const short = name => (name.length > 60 ? name.slice(0, 58) + '…' : name);
+    const names = rows.map((row, i) => `${short(row.name)}\u200b${'\u200b'.repeat(i % 3)}`);   // repeated names stay apart
+    const fdr = row => Math.max(row.fdr ?? 1, 1e-10);
+    const small = v => ((v ?? 1) < 1e-3 ? '< 0.001' : (v ?? 1).toPrecision(2));
+    const most = Math.max(1, ...rows.map(row => row.n_genes || 0));
+    const trace = {type: 'scatter', mode: 'markers', x: rows.map(row => (gsea ? row.nes : row.ratio)), y: names,
+      customdata: rows.map((_, i) => rows.length - 1 - i),
+      marker: {size: rows.map(row => 7 + 17 * Math.sqrt((row.n_genes || 0) / most)),
+        color: rows.map(row => -Math.log10(fdr(row))), colorscale: [[0, '#c9d8dc'], [0.4, '#6aa6b4'], [1, '#b2182b']],
+        cmin: 0, cmax: Math.max(2, ...rows.map(row => -Math.log10(fdr(row)))),
+        colorbar: {title: {text: '−log10 FDR', side: 'right'}, thickness: 12, len: 0.6},
+        line: {color: '#fff', width: 1}},
+      text: rows.map(row => `<b>${row.name}</b><br>${row.term}<br>`
+        + (gsea ? `NES ${(row.nes ?? 0).toFixed(2)} · ` : t('重叠 {0} · ', row.overlap || ''))
+        + `FDR ${small(row.fdr)} · ` + t('{0} 个基因', row.n_genes || 0) + '<br>' + t('点击看基因和链接')),
+      hovertemplate: '%{text}<extra></extra>'};
+    const size = layout(Math.max(320, 24 * rows.length + 110));
+    size.xaxis = {...size.xaxis, title: {text: gsea ? t('NES（正 = 在上调一侧富集）') : 'gene ratio'}, zeroline: gsea,
+      zerolinecolor: '#9aa9ae'};
+    size.yaxis = {...size.yaxis, automargin: true, tickfont: {size: 11}};
+    if (gsea) size.shapes = [{type: 'line', x0: 0, x1: 0, yref: 'paper', y0: 0, y1: 1, line: {color: '#9aa9ae', dash: 'dot'}}];
+    caption.textContent = chart.reading || '';
+    caption.parentElement?.querySelectorAll('.zmap-lit-detail').forEach(old => old.remove());   // from another option
+    const detail = element('div', '', 'zmap-lit-detail');
+    detail.hidden = true;
+    caption.after(detail);
+    const link = (text, url) => {
+      const a = element('a', text);
+      a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      return a;
+    };
+    const show = index => {
+      const row = chart.rows[index];
+      if (!row) return;
+      detail.replaceChildren();
+      detail.hidden = false;
+      const close = element('button', '×', 'zmap-lit-close');
+      close.type = 'button';
+      close.setAttribute('aria-label', t('关闭'));
+      close.addEventListener('click', () => { detail.hidden = true; });
+      const head = element('div');
+      head.append(element('b', row.name), ' ', link(row.term, row.url));
+      if (row.map_url) head.append(' · ', link(t('KEGG 通路图（标出这些基因）'), row.map_url));
+      const facts = element('div', (gsea ? `NES ${(row.nes ?? 0).toFixed(2)} · ES ${(row.es ?? 0).toFixed(2)} · `
+        : t('重叠 {0} · gene ratio {1} · ', row.overlap || '', (row.ratio ?? 0).toFixed(3)))
+        + `p ${small(row.p)} · FDR ${small(row.fdr)} · ` + t('基因集 {0} 个基因', row.size ?? '?'),
+      'example');
+      const label = element('div', gsea ? t('leading edge 基因（{0} 个）：', row.n_genes) : t('重叠的基因（{0} 个）：', row.n_genes));
+      const genes = element('div', '', 'zmap-enrich-genes');
+      (row.genes || []).forEach((gene, i) => {
+        const fold = (row.log2fc || [])[i];
+        const chip = element('span', gene, 'zmap-enrich-gene' + (fold > 0 ? ' up' : fold < 0 ? ' down' : ''));
+        if (fold !== undefined && fold !== null) chip.title = `log2FC ${fold}`;
+        genes.append(chip);
+      });
+      detail.append(close, head, facts, label, genes);
+      if (row.curve) {
+        const plot = element('div', '', 'zmap-enrich-curve');
+        detail.append(plot);
+        const c = row.curve;
+        const lowest = Math.min(0, ...c.y), span = Math.max(...c.y) - lowest || 1;
+        Plotly.react(plot, [
+          {type: 'scatter', mode: 'lines', x: c.x, y: c.y, line: {color: '#1f7a5c', width: 2}, hoverinfo: 'skip', name: 'ES'},
+          {type: 'scatter', mode: 'markers', x: c.hits, y: c.hits.map(() => lowest - 0.12 * span),
+            marker: {symbol: 'line-ns-open', size: 10, color: '#33454d'}, hoverinfo: 'skip', name: t('基因集里的基因')}],
+        {...layout(220), showlegend: false, margin: {l: 50, r: 10, t: 10, b: 36},
+          xaxis: {title: {text: t('排序位置（左 = 上调）')}, range: [0, c.n], zeroline: false},
+          yaxis: {title: {text: 'running ES'}, zeroline: true, zerolinecolor: '#9aa9ae'}}, config);
+      }
+      detail.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    };
+    return Plotly.react(host, [trace], size, config).then(() => {
+      host.on('plotly_click', event => {
+        const point = event.points?.[0];
+        if (point && typeof point.customdata === 'number') show(point.customdata);
+      });
+    });
+  }
+
   /* How the studies connect: one row per paper, placed by year; an arrow from a paper to a later one that cites it,
      coloured by what the two say at a place they share (the same, a follow-up on its role, the opposite: dashed
      even without a citation, or only a citation). A click on a paper shows its sentences, figures and links. */
@@ -1625,6 +1710,7 @@ const ZmapPlots = (() => {
       else if (chart.kind === 'abundance') await abundance(Plotly, host, caption, chart);
       else if (chart.kind === 'literature_compare') await literatureCompare(Plotly, host, caption, chart);
       else if (chart.kind === 'study_map') await studyMap(Plotly, host, caption, chart);
+      else if (chart.kind === 'enrichment') await enrichment(Plotly, host, caption, chart);
       else if (chart.kind === 'qc_filter') await qcFilter(Plotly, host, controls, caption, chart, {applyFilter});
       else if (chart.kind === 'hvg') await hvg(Plotly, host, caption, chart);
       else if (chart.kind === 'ma') await maPlot(Plotly, host, caption, chart);

@@ -92,6 +92,14 @@ CARDS = (
              "去掉低质量的细胞和基因", "过滤掉基因数太少的细胞", "去掉只在很少细胞里表达的基因", "做一下质控过滤", "min_genes 200 min_cells 3",
              "remove low-quality cells and genes", "filter cells with few genes", "filter genes expressed in few cells",
              "run QC filtering", "sc.pp.filter_cells and filter_genes")),
+    Card("pathway_enrichment", "通路富集（KEGG / GO / Reactome）", "对差异表达的结果、一串基因或 ZMAP 细胞类型的 marker 做通路富集：KEGG、GO（BP / MF / CC）、Reactome，方法有 ORA（超几何检验）和预排序 GSEA。先确认输入、数据库、方法和参数，再在本机计算；点图里的通路看它的基因、GSEA 曲线和数据库页面。",
+         "做 KEGG 和 GO 富集", "run KEGG and GO enrichment", title_en="Pathway enrichment (KEGG / GO / Reactome)",
+         summary_en="Pathway enrichment of a differential expression result, a list of genes or a ZMAP cell type's markers: KEGG, GO (BP / MF / CC) and Reactome, by ORA (hypergeometric test) and preranked GSEA. Confirm the input, databases, methods and parameters first; it then runs here. Click a pathway to see its genes, the GSEA curve and the database page.",
+         cue="做通路富集", cue_en="run pathway enrichment", action="enrichment", upload=False, examples=(
+             "做 KEGG 和 GO 富集", "差异基因富集在哪些通路", "跑一下 GSEA", "对 her1 her7 dlc tbx16 msgn1 做 GO 富集",
+             "notochord 的 marker 富集在哪些通路", "Reactome 通路分析",
+             "run KEGG and GO enrichment", "which pathways are the DE genes enriched in", "run GSEA on the DE results",
+             "GO enrichment of her1 her7 dlc tbx16 msgn1", "pathway analysis of the notochord markers")),
     Card("literature", "文献检索（Europe PMC / PubMed）", "在免费文献库里搜一个基因、细胞类型或条件的论文：先确认检索词，再列出摘要里的原句、本机模型带出处的概括，并和 ZMAP 的表达对照。只发送检索词，不发送数据。",
          "cdx4 在尾芽的表达，文献怎么说", "what do papers say about cdx4 in the tailbud", title_en="Literature search (Europe PMC / PubMed)",
          summary_en="Search free literature databases for a gene, cell type or condition: confirm the query, then see the abstracts' own sentences, a cited summary by the local model, and a comparison with ZMAP expression. Only the search terms are sent, never data.",
@@ -224,6 +232,7 @@ STEPS = {
     "compare_reference": "upload_analysis", "distribution": "router", "pca_permutation": "upload_analysis",
     "annotation_threshold": "upload_analysis", "gene_panels": "upload_analysis", "celltype_crosstab": "upload_analysis",
     "batch_effect": "batch", "batch_correction": "harmony", "pseudobulk_de": "differential", "preprocess": "preprocess", "literature": "literature", "qc_filter": "qc",
+    "pathway_enrichment": "enrichment",
     "differential_abundance": "differential", "zmap_markers": "markers", "help": "help", "zmap_expression": "router",
     "chitchat": "thanks", "metadata": "router|file_lookup",
 }
@@ -261,7 +270,7 @@ HELP_GROUPS = (   # (section, [(subgroup or None, [card keys])]) — the menu th
     ("Data Processing", [
         ("质控与预处理", ["metadata", "distribution", "qc_filter", "doublets", "preprocess"]),
         ("降维与批次", ["plot_embedding", "compute_embedding", "pca_permutation", "batch_effect", "batch_correction"]),
-        ("差异分析", ["differential_expression", "pseudobulk_de", "differential_abundance"]),
+        ("差异分析", ["differential_expression", "pseudobulk_de", "differential_abundance", "pathway_enrichment"]),
     ]),
     ("ZMAP search", [
         ("查 ZMAP 参考图谱", ["zmap_expression", "zmap_markers"]),
@@ -284,6 +293,7 @@ SHORT = {    # one line per entry in the menu (the cards' own summaries are long
     "differential_expression": "两组细胞的 Wilcoxon 检验，或每组的 marker 基因",
     "pseudobulk_de": "有生物学重复时，按样本加总后比较两个条件",
     "differential_abundance": "比较两个条件之间细胞类型的比例",
+    "pathway_enrichment": "KEGG、GO、Reactome 的 ORA 和 GSEA，可以用差异表达结果、一串基因或 ZMAP 的 marker",
     "zmap_expression": "一个基因在 ZMAP 哪些细胞类型里表达",
     "zmap_markers": "一个细胞类型或组织的跨研究共识 marker 基因",
     "map_zmap": "把你的数据投影到 ZMAP 的 UMAP 上",

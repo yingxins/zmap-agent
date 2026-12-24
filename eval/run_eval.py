@@ -144,6 +144,20 @@ def install_stubs(stack, recorder):
     stack.enter_context(patch.object(zmap_zfin, "FETCH", zfin_fetch))
     stack.enter_context(patch.object(zmap_zfin, "CACHE", Path(tempfile.mkdtemp(prefix="zmap-zfin-"))))
     stack.enter_context(patch.object(zmap_literature, "CACHE", Path(tempfile.mkdtemp(prefix="zmap-literature-"))))
+    import zmap_enrich
+
+    gene_sets = EVAL.parent / "tests" / "fixtures" / "enrichment"
+    gene_set_files = (("list/pathway/dre", "list_pathway_dre.txt"), ("link/pathway/dre", "link_pathway_dre.txt"),
+                      ("list/dre", "list_dre.txt"), ("DANRE-mod.gaf.gz", "DANRE-mod.gaf.gz"), ("go-basic.obo", "go-basic.obo"),
+                      ("NCBI2Reactome", "NCBI2Reactome_All_Levels.txt"))
+
+    def enrich_fetch(url):                         # small KEGG / GO / Reactome files in their real formats
+        recorder.add("gene_sets", url=url)
+        return (gene_sets / next(name for key, name in gene_set_files if key in url)).read_bytes()
+
+    stack.enter_context(patch.object(zmap_enrich, "FETCH", enrich_fetch))
+    stack.enter_context(patch.object(zmap_enrich, "CACHE", Path(tempfile.mkdtemp(prefix="zmap-genesets-"))))
+    stack.enter_context(patch.object(zmap_enrich, "EXPORTS", Path(tempfile.mkdtemp(prefix="zmap-enrich-exports-"))))
 
     real_route = zmap_vector.route
 
@@ -194,6 +208,8 @@ def classify(reply, events):
         return f"qc.{routing.get('op')}"
     if routing.get("method") == "literature":
         return f"literature.{routing.get('op')}"
+    if routing.get("method") == "enrichment":
+        return f"enrichment.{routing.get('op')}"
     if routing.get("method") == "save_result":
         return "save_result"
     if routing.get("method") == "differential_layers":

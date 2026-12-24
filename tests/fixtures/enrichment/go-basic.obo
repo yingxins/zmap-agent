@@ -1,0 +1,56 @@
+format-version: 1.2
+
+[Term]
+id: GO:0008150
+name: biological_process
+namespace: biological_process
+
+[Term]
+id: GO:0009790
+name: embryo development
+namespace: biological_process
+is_a: GO:0008150 ! biological_process
+
+[Term]
+id: GO:0001756
+name: somitogenesis
+namespace: biological_process
+is_a: GO:0009790 ! embryo development
+
+[Term]
+id: GO:0007498
+name: mesoderm development
+namespace: biological_process
+is_a: GO:0009790 ! embryo development
+
+[Term]
+id: GO:0003674
+name: molecular_function
+namespace: molecular_function
+
+[Term]
+id: GO:0003700
+name: DNA-binding transcription factor activity
+namespace: molecular_function
+is_a: GO:0003674 ! molecular_function
+
+[Term]
+id: GO:0005575
+name: cellular_component
+namespace: cellular_component
+
+[Term]
+id: GO:0005634
+name: nucleus
+namespace: cellular_component
+is_a: GO:0005575 ! cellular_component
+
+[Term]
+id: GO:0099999
+name: obsolete thing
+namespace: biological_process
+is_obsolete: true
+
+[Typedef]
+id: part_of
+name: part of
