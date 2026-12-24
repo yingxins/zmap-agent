@@ -350,6 +350,12 @@ def differential_expression(dataset, file, lexicon, plan):
         summary += "\n· " + T("最显著的上调基因：{0}。", "、".join(names[up[:5]])).strip()
     if len(down):
         summary += "\n· " + T("最显著的下调基因：{0}。", "、".join(names[down[:5]])).strip()
+    from zmap_pitfalls import block, de_result
+
+    warnings = block(de_result(len(up), len(down), len(tested), float(result["p"][tested].min()) if len(tested) else None,
+                               "wilcoxon", replicates=bool(plan.get("sample_key"))))
+    if warnings:
+        summary += "\n" + warnings
     saved = "\n" + T("完整结果（{0:,} 个基因）已保存到 {1}。", len(tested), _shown_path(csv_path)).strip()
     top = np.concatenate([up[:table_rows // 2], down[:table_rows // 2]])
     if not len(top):
@@ -413,6 +419,11 @@ def _markers(file, plan, labels, scope, contrast, names, kind, path, scope_text,
     preview = "；".join(T("{0}：{1}", g, "、".join(top_genes[g][:3]) or "—") for g, _, _ in per_group[:4])
     message = T("解读：{0}\n标记基因指 FDR < {1} 且在该组中更高（log2FC ≥ {2}）的基因。{3}{4}完整结果已保存到 {5}。",
                 reading, SIGNIFICANT_FDR, SIGNIFICANT_LOG2FC, preview, T("；其余见表格。") if len(per_group) > 4 else "。", _shown_path(csv_path))
+    from zmap_pitfalls import block, markers as marker_pitfalls
+
+    warnings = block(marker_pitfalls(plan["column"], per_group))
+    if warnings:
+        message += "\n" + warnings
     table = {**file, "kind": "metadata_summary",
              "headings": [plan["column"], T("细胞数"), T("标记基因数"), T("最显著的标记基因")], "rows": rows}
     return {"message": f"{message}\n{source}", "table": table,

@@ -307,6 +307,11 @@ def question(plan):
                        plan["num_samples"], plan["fdr"]))
     example = {"pydeseq2": "min_cells 20", "edger": "min_cells 20", "propeller": T("细胞类型列 {0}", "leiden"),
                "milo": "k 50", "sccoda": "fdr 0.1"}[method]
+    from zmap_pitfalls import block, da_plan, de_plan
+
+    warnings = block(de_plan(plan) if plan["kind"] == "de" else da_plan(plan))
+    if warnings:
+        lines.append(warnings)
     lines.append(T("回复「确认」开始；要改就直接写，例如「参照组 {0}」「样本列 {1}」「{2}」；回复「取消」放弃。", test,
                    plan["sample_key"], example))
     return "\n".join(lines)
@@ -592,6 +597,11 @@ def c4_reply(file_name, plan, data):
         skipped = data.get("skipped") or {}
         if skipped:
             lines.append(T("没有检验的细胞类型（两组不都有 2 个以上合格样本，或模型出错）：{0}", "、".join(list(skipped)[:12])))
+        from zmap_pitfalls import block, pseudobulk_result
+
+        warnings = block(pseudobulk_result(plan, summaries))
+        if warnings:
+            lines.append(warnings)
         return "\n".join(lines), None
     if method == "milo":
         rows = data.get("nhoods") or []

@@ -235,6 +235,14 @@ def apply(root, upload_id, thresholds):
     entry = {"time": datetime.now().isoformat(timespec="seconds"), "source": source.name, "kind": "qc",
              "matrix": path, "thresholds": {k: v for k, v in values.items()},
              "keep": T("scanpy filter_cells / filter_genes：{0}", rule)}
+    try:                                       # zmap_pitfalls: a whole cell type gone, or most cells
+        from zmap_differential import obs_columns
+        from zmap_pitfalls import qc_saved
+
+        with h5py.File(source, "r") as dataset:
+            pitfalls = qc_saved(obs_columns(dataset)[0], keep_cells)
+    except Exception:  # noqa: BLE001 — the warnings are a help, never a reason not to save
+        pitfalls = []
     if root.is_dir() and shutil.disk_usage(root).free < source.stat().st_size * 2.2:
         raise QCError(T("本机剩余空间不足，无法保存过滤后的文件。"))
     with TemporaryDirectory(prefix=".qc-", dir=root) as temporary:
@@ -261,7 +269,7 @@ def apply(root, upload_id, thresholds):
         (staging / "out").rename(root / upload_id_new)
     return {"upload_id": upload_id_new, "name": filename, "source": source.name, "rule": rule,
             "cells_kept": int(keep_cells.sum()), "cells_total": n_cells, "genes_kept": int(keep_genes.sum()),
-            "genes_total": n_genes}
+            "genes_total": n_genes, "pitfalls": pitfalls}
 
 
 def describe(result):
@@ -273,4 +281,4 @@ def describe(result):
           result["genes_total"] - result["genes_kept"]),
         T("· 阈值：{0}", result["rule"]),
         T("新文件已经选中，可以接着做预处理（「预处理一下这个数据」）。"),
-    ])
+    ] + ([__import__("zmap_pitfalls").block(result["pitfalls"])] if result.get("pitfalls") else []))

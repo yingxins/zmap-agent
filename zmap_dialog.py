@@ -615,8 +615,11 @@ class Dialog:
         names = T(" 和 ").join({"scrublet": "Scrublet", "scdblfinder": "scDblFinder"}[m] for m in methods)
         step = T("先把文件（{0:,.1f} MB）传到 C4，再", path.stat().st_size / 1024 ** 2) if not info["uploaded"] else ""
         by = T("按 obs.{0} 分样本计算", sample_key) if sample_key else T("文件里没有样本列，整份数据一起计算")
+        from zmap_pitfalls import block, doublets as doublet_pitfalls
+
+        warnings = block(doublet_pitfalls(sample_key))
         return {"message": T("已准备好用 {0} 计算 {1} 的双细胞分数（{2:,} 个细胞，计数来自 {3}，{4}）。点击「运行此计划」后会{5}在 C4 上提交作业。之后点「取结果」，分数会写进一份新的 h5ad，原文件不变。",
-                              names, file["name"], n_cells, info["layer"], by, step),
+                              names, file["name"], n_cells, info["layer"], by, step) + ("\n" + warnings if warnings else ""),
                 "data": data, "run_id": self.run_id, "submit_token": token}
 
     def batch_job(self, context, text, groups=None, overrides=None):
@@ -2476,6 +2479,13 @@ class Handler(BaseHTTPRequestHandler):
             name = file.get("name") if isinstance(file, dict) else str(file)
             with h5py.File(path, "r") as dataset:
                 chart, summary = zmap_qc.chart(dataset, context["upload_id"], name, text)
+                try:                               # zmap_pitfalls: one fixed threshold over several samples
+                    from zmap_differential import obs_columns
+                    from zmap_pitfalls import qc_view
+
+                    qc_warnings = qc_view(obs_columns(dataset)[0])
+                except Exception:  # noqa: BLE001
+                    qc_warnings = []
         except zmap_qc.QCError as exc:
             self.send_json(200, {"message": str(exc), "local_metadata": True, "routing": {"method": "qc", "op": "error"}})
             return True
@@ -2484,7 +2494,10 @@ class Handler(BaseHTTPRequestHandler):
                                  "routing": {"method": "qc", "op": "error"}})
             return True
         start = {panel["key"]: panel["threshold"] for panel in chart["panels"]}
-        self.send_json(200, {"message": zmap_qc.message(name, summary, start), "chart": chart, "local_metadata": True,
+        from zmap_pitfalls import block
+
+        message = zmap_qc.message(name, summary, start) + ("\n" + block(qc_warnings) if qc_warnings else "")
+        self.send_json(200, {"message": message, "chart": chart, "local_metadata": True,
                              "routing": {"method": "qc", "op": "view"}})
         return True
 

@@ -146,6 +146,14 @@ def plan_de(path, dataset, text):
             "matrix_kind": "counts" if counts else "", "matrix": counts or "", "expression": expression,
             "matrices": [m["path"] for m in state["matrices"]], "n_cells": n_cells, "plots": ["volcano"], **DEFAULTS}
     plan["samples"] = per_group_samples(columns, plan) if sample and reference else {}
+    labels = columns.get(condition)
+    if labels is not None:                   # cells per compared group (zmap_pitfalls: too few cells)
+        keep = [all(str(columns[c][i]) in values for c, values in filters.items() if c in columns) for i in range(len(labels))]
+        plan["group_cells"] = {str(g): sum(1 for v, k in zip(labels, keep) if k and str(v) == str(g))
+                               for g in (reference, test) if g is not None}
+    from zmap_pitfalls import confounded_batches
+
+    plan["confounded"] = confounded_batches(columns, condition, (reference, test), skip=(sample,))
     update(plan, text, first=True)
     check(plan)
     return plan
@@ -181,9 +189,6 @@ def question(plan):
     if method == "wilcoxon":
         lines.append(T("· 方法：Wilcoxon 秩和检验（本机，按细胞检验，快）。可换：{0}",
                        "、".join(T("「用 {0}」", LABELS[m]) for m in others)))
-        if plan.get("sample_key") and reference is not None:
-            lines.append(T("  提示：obs.{0} 是生物学重复（{1}），按细胞检验的 p 值会偏小；pseudobulk 更可靠。",
-                           plan["sample_key"], _samples_text(plan)))
         e = plan["expression"]
         unit = T("预处理后的 log1p 值") if e.get("preprocessed") else {
             "counts": T("计数现算 log1p(每万计数)"), "tpm": T("log1p(TPM/100)"), "log": T("文件里的对数值")}.get(e["kind"], e["kind"])
@@ -203,6 +208,11 @@ def question(plan):
                    "、".join(plot_label(p) for p in allowed)))
     example = "min_cells 20" if is_pseudobulk(plan) else T("表达值用 {0}", next(
         (m for m in plan["matrices"] if m != plan["expression"]["path"]), "X"))
+    from zmap_pitfalls import block, de_plan
+
+    warnings = block(de_plan(plan))
+    if warnings:
+        lines.append(warnings)
     lines.append(T("回复「确认」开始；要改就直接写，例如「用 edgeR」「FDR 0.1」「log2FC 1」「top 30」「加热图」「只要火山图和 MA 图」"
                    "「参照组 {0}」「{1}」；回复「取消」放弃。", test, example))
     return "\n".join(lines)
@@ -313,7 +323,8 @@ def analysis_plan(plan):
     e = plan["expression"]
     return {"column": plan["condition_key"], "a": [test], "b": [reference] if reference is not None else None,
             "filters": plan["filters"], "markers": False, "matrix_path": e["path"], "matrix_kind": e["kind"],
-            "fdr": plan["fdr"], "log2fc": plan["log2fc"], "top_n": plan["top_n"], "plots": plan["plots"]}
+            "fdr": plan["fdr"], "log2fc": plan["log2fc"], "top_n": plan["top_n"], "plots": plan["plots"],
+            "sample_key": plan.get("sample_key")}
 
 
 def job_spec(plan):

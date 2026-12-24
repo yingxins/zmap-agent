@@ -218,6 +218,24 @@ thresholds — that can be edited ("only KEGG", "remove GO CC", "only GSEA", "20
   clicking a pathway shows its genes coloured by the DE's direction, the GSEA running score, and links to KEGG
   (with the genes marked on the pathway map), Reactome or AmiGO. The full table goes to `exports/`.
 
+### Pitfall warnings
+
+Plans and results carry a "⚠️ Possible pitfalls" section when the data show a common trap, with what was seen, why
+it matters, what to do, and the source (`zmap_pitfalls.py`). Nothing is blocked; the user decides.
+
+- **Differential expression**: Wilcoxon on cells when the file has biological replicates (pseudoreplication; Squair
+  et al. 2021), no replicates at all, few samples per group for pseudobulk (< 3), few cells per group (< 30), two
+  conditions compared across all cell types at once, a batch column that coincides with the compared groups; in
+  the result, a lopsided volcano (≥ 4 × more genes on one side; composition bias, OSCA), a very high share of DE
+  genes, p-values below 1e-50 from a per-cell test, no DE genes with few samples.
+- **Marker genes** of a clustering column (leiden, louvain, …): double dipping (ClusterDE; Seurat's warning).
+- **Differential abundance**: fewer than 3 samples per group; proportions sum to 1 (propeller, scCODA).
+- **Pathway enrichment**: a pasted list without an experimental background, enrichment of a per-cell Wilcoxon,
+  ORA lists under 10 genes or empty (Wijesooriya et al. 2022; Timmons et al. 2015).
+- **QC**: one fixed threshold over several samples (per-sample MAD, OSCA); after saving, a cell type that lost
+  more than half of its cells, or more than 40 % of all cells removed.
+- **Doublets**: no sample column to score per sample.
+
 ### ZMAP annotation and projection (cluster, zmap-tools)
 
 "annotate my data with ZMAP": the file's sha256 names the job, so the same file is never computed twice. After you

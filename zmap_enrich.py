@@ -394,6 +394,11 @@ def question(plan):
     sources = list(dict.fromkeys("GO" if db.startswith("go_") else label(db) for db in plan["dbs"]))
     lines.append(T("在本机计算（numpy 实现，方法同 gseapy）；第一次会从 {0} 下载基因集到本机缓存，不发送你的数据。",
                    "、".join(sources)))
+    from zmap_pitfalls import block, enrichment_plan
+
+    warnings = block(enrichment_plan(plan))
+    if warnings:
+        lines.append(warnings)
     lines.append(T("回复「确认」开始，或先改，例如「只用 KEGG」「去掉 GO CC」「只做 GSEA」「FDR 0.1」「log2FC 1」"
                    "「置换 2000 次」「最小 10 个基因」「只看上调」「按 log2FC 排序」「全部细胞类型」。"))
     return "\n".join(lines)
@@ -757,6 +762,11 @@ def reply(plan, data, run_id, summary=None):
     lines = [T("## 通路富集结果"), T("输入：{0}；{1}；{2}", plan["name"], "、".join(label(db) for db in plan["dbs"]),
                                        "、".join(method_label(m) for m in plan["methods"]))]
     lines += summary_lines(plan, summary or [])
+    from zmap_pitfalls import block, enrichment_plan
+
+    small = [x for x in enrichment_plan(plan, summary or []) if x["kind"] == "list"]
+    if small:
+        lines.append(block(small))
     for item in data.get("skipped") or []:
         which = {"up": T("上调"), "down": T("下调"), "genes": ""}.get(item.get("list") or "", "")
         lines.append(T("· {0}{1} · {2}：跳过（{3}）", f"{item['unit']} · " if item.get("unit") else "", label(item["db"]),
